@@ -475,7 +475,7 @@ journal = true
 |---|---|---|---|
 | `logs` | array of absolute paths | `[]` | Logs that must exist. A missing log is `WARN`, and whimbrel reports it as unscanned. |
 | `optional_logs` | array of absolute paths | `[]` | Logs that whimbrel scans if they exist. The last path component can end in `*`, which matches the rest of a filename. For example, `/var/log/syslog*` matches `syslog`, `syslog.1`, and `syslog.2.gz`. |
-| `log_dirs` | array of absolute paths | `[]` | Directories in which whimbrel scans every `*.log` file, at any depth. whimbrel doesn't follow links. |
+| `log_dirs` | array of absolute paths | `[]` | Directories in which whimbrel scans every `*.log` file and its rotations, `*.log.<n>` and `*.log.<n>.gz`, at any depth. A rotation compressed in a form whimbrel can't read, such as `*.log.<n>.xz`, is reported as unscanned. whimbrel doesn't follow links. |
 | `max_mb` | integer | `200` | The largest log, in megabytes, that whimbrel scans. A larger log is `WARN`, and whimbrel reports it as unscanned. For a `.gz` file, the limit applies to the decompressed size. whimbrel reads a log that is still growing only up to the size that the log had when whimbrel opened it. |
 | `journal` | Boolean | `false` | Whether to also read the journal, by using `journalctl`. |
 | `journalctl` | path | `journalctl` from `PATH` | The `journalctl` program to use. |
@@ -488,6 +488,13 @@ The check reads logs and the journal as follows:
 - Rotated logs count as one log. For example, `syslog`, `syslog.1`, and `syslog.2.gz` are all
   "syslog". whimbrel decompresses `.gz` files as it reads them. It can't read `.xz`, `.bz2`,
   `.zst`, `.lz4`, `.lzma`, `.lzo` or `.Z` files, so it reports them as unscanned.
+- whimbrel reads a rotation under `log_dirs`, such as `app.log.1`, again only if the file has
+  changed since the previous run, or the secret patterns, `max_mb` or the whimbrel version have.
+  A file has changed if its inode, size, modification time or status-change time (ctime) differs,
+  so a copy or a restore that keeps the size and modification time is still read again. Otherwise
+  whimbrel counts what the rotation held then. It keeps each rotation's file details and hit
+  counts, never the matched text, in the check's directory. The `secrets` command reads every
+  rotation.
 - whimbrel matches a log one line at a time, up to 1 MiB of a line at once. It reads a longer line
   in 1 MiB pieces and counts each piece as a separate line. It doesn't find a token that spans two
   pieces, or a token that a program wrapped across two lines.
