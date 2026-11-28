@@ -18,7 +18,7 @@ pub struct Alert {
 pub struct Frame {
     host: String,
     commands: Commands,
-    redact: SecretPatterns,
+    gate: SecretPatterns,
 }
 
 /// Why a channel is being told anything.
@@ -45,11 +45,13 @@ pub(crate) struct News<'a> {
 }
 
 impl Frame {
-    pub fn new(host: impl Into<String>) -> Self {
+    /// A frame for `host`, whose alerts, failed sends' reasons and ledger text are redacted by
+    /// `gate`: there's no frame without patterns.
+    pub fn new(host: impl Into<String>, gate: SecretPatterns) -> Self {
         Frame {
             host: host.into(),
             commands: Commands::default(),
-            redact: SecretPatterns::default(),
+            gate,
         }
     }
 
@@ -59,16 +61,10 @@ impl Frame {
         self
     }
 
-    /// Replace every match of `patterns` in what's sent with `[redacted]`.
-    pub fn with_redact(mut self, patterns: SecretPatterns) -> Self {
-        self.redact = patterns;
-        self
-    }
-
     /// `text` with every secret pattern's match replaced. The alert, a failed send's reason
     /// and what the ledger keeps all go through here.
     pub(crate) fn redacted(&self, text: String) -> String {
-        self.redact.redact(&text)
+        self.gate.redact(&text)
     }
 
     /// The message: the lead, each current problem's sentence, what recovered, then anything that

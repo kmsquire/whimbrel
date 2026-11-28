@@ -259,9 +259,8 @@ fn run_inner<'d>(
     let not_started = |why: &dyn std::fmt::Display| Ended::NotStarted(why.to_string());
     // Built before anything touches the state directory, so a config they refuse changes nothing.
     let checks = config.build_checks().map_err(|e| not_started(&e))?;
-    let frame = Frame::new(&config.host)
-        .with_commands(Commands::new(program, Some(config_path)))
-        .with_redact(config.secret_patterns().clone());
+    let frame = Frame::new(&config.host, config.secret_patterns().clone())
+        .with_commands(Commands::new(program, Some(config_path)));
     let run = Run {
         now: UNIX_EPOCH + Duration::from_secs(now),
         host: &config.host,
