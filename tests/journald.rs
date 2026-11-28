@@ -106,6 +106,7 @@ fn a_units_pattern_that_wont_compile_is_refused() {
     let patterns = whimbrel::secret_patterns::SecretPatterns::builtins();
     let shared = whimbrel::Shared {
         secret_patterns: &patterns,
+        curl: &whimbrel::request::Curl::default(),
     };
     let why = KIND.configure(table, &shared).err().unwrap();
     assert_eq!(why, "units isn't a pattern whimbrel can use");

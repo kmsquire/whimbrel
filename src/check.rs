@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::request::Curl;
 use crate::run::Mode;
 use crate::secret_patterns::SecretPatterns;
 use crate::sentence::{Commands, Next, Problem};
@@ -332,6 +333,8 @@ pub type Build = fn(toml::Table, &Shared) -> Result<Box<dyn Check>, String>;
 #[derive(Clone, Copy)]
 pub struct Shared<'a> {
     pub secret_patterns: &'a SecretPatterns,
+    /// `curl`, as config says where to find it.
+    pub curl: &'a Curl,
 }
 
 impl Kind {

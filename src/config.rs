@@ -241,8 +241,10 @@ impl Config {
     /// [`Config::build_checks`], with `kinds` the kinds a config can name: for tests. Two with
     /// one name are refused.
     pub fn build_checks_of(&self, kinds: &[Kind]) -> Result<Vec<Configured>, ConfigError> {
+        let curl = self.shared().curl;
         let shared = Shared {
             secret_patterns: &self.secret_patterns_compiled,
+            curl: &curl,
         };
         let mut by_name = BTreeMap::new();
         for kind in kinds {

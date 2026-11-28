@@ -852,6 +852,7 @@ fn refused(table: &str, patterns: &whimbrel::secret_patterns::SecretPatterns) ->
     let table: whimbrel::toml::Table = whimbrel::toml::from_str(table).unwrap();
     let shared = whimbrel::Shared {
         secret_patterns: patterns,
+        curl: &whimbrel::request::Curl::default(),
     };
     KIND.configure(table, &shared).err().unwrap()
 }
@@ -886,6 +887,7 @@ fn a_config_pattern_is_found_like_a_builtin() {
         whimbrel::toml::from_str(&m.table(&m.path("journalctl"))).unwrap();
     let shared = whimbrel::Shared {
         secret_patterns: &mine,
+        curl: &whimbrel::request::Curl::default(),
     };
     let check = KIND.configure(table, &shared).unwrap();
     fs::create_dir_all(m.state()).unwrap();
