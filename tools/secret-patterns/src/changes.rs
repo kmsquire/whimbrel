@@ -13,7 +13,8 @@ pub struct Changes {
 }
 
 /// A change to one rule: `replace` changes its token before the selection rule judges it;
-/// `pattern` is published in its place, and the rule is judged as its list publishes it.
+/// `pattern` is published in its place, and the rule is judged as its list publishes it but
+/// covers later lists' rules as it ships.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
