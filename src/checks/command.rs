@@ -183,6 +183,29 @@ pub fn account_of(uid: u32) -> Option<Account> {
     lookup(By::Uid(uid))
 }
 
+/// `program` with `args`, set up as every program a check runs is: `/` as its directory, and only
+/// [`PATH`], with `HOME`, `USER` and `LOGNAME` for `account`, in its environment.
+pub fn plain_command(program: &Path, args: &[String], account: Option<&Account>) -> Command {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .env_clear()
+        .env("PATH", PATH)
+        .current_dir("/");
+    if let Some(acct) = account {
+        command
+            .env("HOME", &acct.home)
+            .env("USER", &acct.name)
+            .env("LOGNAME", &acct.name);
+    }
+    command
+}
+
+/// The account whimbrel runs as, if the password database has it.
+pub fn own_account() -> Option<Account> {
+    account_of(euid())
+}
+
 fn euid() -> u32 {
     // SAFETY: geteuid has no preconditions and can't fail.
     unsafe { libc::geteuid() }
@@ -378,20 +401,9 @@ impl CommandCheck {
                 }
                 Some(acct)
             }
-            None => account_of(euid()),
+            None => own_account(),
         };
-        let mut command = Command::new(&real);
-        command
-            .args(&self.args)
-            .env_clear()
-            .env("PATH", PATH)
-            .current_dir("/");
-        if let Some(acct) = &as_whom {
-            command
-                .env("HOME", &acct.home)
-                .env("USER", &acct.name)
-                .env("LOGNAME", &acct.name);
-        }
+        let mut command = plain_command(&real, &self.args, as_whom.as_ref());
         if euid() == 0
             && let Some(acct) = as_whom.filter(|_| self.user.is_some())
         {
