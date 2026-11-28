@@ -99,10 +99,32 @@ pub fn run_at(
     mode: whimbrel::Mode,
     now: std::time::SystemTime,
 ) -> whimbrel::Finding {
+    run_with_curl(
+        kind,
+        table,
+        host,
+        state_dir,
+        mode,
+        now,
+        &whimbrel::request::Curl::default(),
+    )
+}
+
+/// [`run_at`], with `curl` as config's: for a check that reaches the network.
+pub fn run_with_curl(
+    kind: &whimbrel::Kind,
+    table: &str,
+    host: &str,
+    state_dir: &std::path::Path,
+    mode: whimbrel::Mode,
+    now: std::time::SystemTime,
+    curl: &whimbrel::request::Curl,
+) -> whimbrel::Finding {
     let table: whimbrel::toml::Table = whimbrel::toml::from_str(table).expect("a TOML table");
     let patterns = whimbrel::secret_patterns::SecretPatterns::builtins();
     let shared = whimbrel::Shared {
         secret_patterns: &patterns,
+        curl,
     };
     let check = kind
         .configure(table, &shared)
@@ -186,6 +208,7 @@ pub fn configure(
     let patterns = whimbrel::secret_patterns::SecretPatterns::builtins();
     let shared = whimbrel::Shared {
         secret_patterns: &patterns,
+        curl: &whimbrel::request::Curl::default(),
     };
     kind.configure(table, &shared)
 }
