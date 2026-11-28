@@ -227,3 +227,65 @@ fn a_reply_bigger_than_any_other_program_may_print_is_still_read() {
     );
     assert_eq!(request.send(&stub.curl()), Ok(()));
 }
+
+#[test]
+fn a_get_sends_no_body_and_returns_the_reply() {
+    let stub = Stub::new();
+    stub.reply(r#"{"tag_name": "v1.2.3"}"#);
+    let request = Request::get("the service", [Part::plain("https://example.net/latest")]);
+    assert_eq!(
+        request.fetch(&stub.curl()),
+        Ok(br#"{"tag_name": "v1.2.3"}"#.to_vec())
+    );
+    assert_eq!(stub.config("url"), "https://example.net/latest");
+    assert!(stub.config_all("request").is_empty(), "{}", stub.stdin());
+    assert!(
+        stub.config_all("data-binary").is_empty(),
+        "{}",
+        stub.stdin()
+    );
+}
+
+#[test]
+fn a_fetched_reply_is_kept_up_to_a_mebibyte_and_refused_past_it() {
+    let stub = Stub::new();
+    let request = Request::get("the service", [Part::plain("https://example.net/")]);
+    stub.reply(&"x".repeat(1024 * 1024));
+    assert_eq!(
+        request.fetch(&stub.curl()).map(|b| b.len()),
+        Ok(1024 * 1024)
+    );
+    stub.reply(&"x".repeat(1024 * 1024 + 1));
+    assert_eq!(
+        request.fetch(&stub.curl()),
+        Err("the service's reply is over 1048576 bytes".into())
+    );
+}
+
+#[test]
+fn a_failed_fetch_says_why_as_a_send_does() {
+    let stub = Stub::new();
+    stub.answer("404", 0);
+    stub.reply("Not Found");
+    let request = Request::get("the service", [Part::plain("https://example.net/")]);
+    assert_eq!(
+        request.fetch(&stub.curl()),
+        Err(r#"the service said HTTP 404: "Not Found""#.into())
+    );
+}
+
+#[test]
+fn a_get_with_a_body_is_refused_rather_than_sent_as_a_post() {
+    let stub = Stub::new();
+    let request = Request::new(
+        "the service",
+        Method::Get,
+        [Part::plain("https://example.net/")],
+        Body::Json(serde_json::json!({})),
+    );
+    assert_eq!(
+        request.fetch(&stub.curl()),
+        Err("a GET to the service can't carry a body".into())
+    );
+    assert!(!stub.called());
+}

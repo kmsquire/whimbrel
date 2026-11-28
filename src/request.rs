@@ -1,7 +1,7 @@
-//! An HTTP request by `curl`, the one way a channel reaches the network. It decides where every
+//! An HTTP request by `curl`, the one way whimbrel reaches the network. It decides where every
 //! part of a request goes: curl's argv is the same for every request but the timeout, and
 //! everything else, the URL, the body, the headers and any credentials, goes to curl on stdin as
-//! a curl config, so none of it appears in a process listing. A channel says which parts are
+//! a curl config, so none of it appears in a process listing. A caller says which parts are
 //! secret; those also never go through a proxy over plain HTTP, and never appear in what a send
 //! returns, which is logged.
 //!
@@ -39,6 +39,7 @@ impl Default for Curl {
 /// The HTTP method.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
+    Get,
     Post,
     Put,
 }
@@ -104,6 +105,9 @@ pub struct Request {
 /// The most of a reply that's kept for its excerpt.
 const HEAD_MAX: usize = 4096;
 
+/// The most of a reply [`Request::fetch`] returns: a release's or a package's JSON is far less.
+const FETCH_MAX: usize = 1024 * 1024;
+
 /// The most of a reply a failure quotes, in characters.
 pub const EXCERPT_MAX: usize = 200;
 
@@ -133,6 +137,11 @@ impl Request {
 
     pub fn post(service: &str, url: impl IntoIterator<Item = Part>, body: Body) -> Self {
         Self::new(service, Method::Post, url, body)
+    }
+
+    /// A GET of the URL that `url`'s parts make, for [`Request::fetch`].
+    pub fn get(service: &str, url: impl IntoIterator<Item = Part>) -> Self {
+        Self::new(service, Method::Get, url, Body::None)
     }
 
     /// The statuses that mean it arrived: 200 alone unless this says otherwise.
@@ -203,6 +212,10 @@ impl Request {
 
     /// The curl config it's sent as, on stdin.
     fn config(&self) -> Result<String, String> {
+        // curl would make a GET with data a POST.
+        if self.method == Method::Get && self.body != Body::None {
+            return Err(format!("a GET to {} can't carry a body", self.service));
+        }
         let url = self.url();
         if !(url.starts_with("https://") || url.starts_with("http://")) {
             return Err(format!("{}'s URL isn't http:// or https://", self.service));
@@ -261,10 +274,27 @@ impl Request {
     /// secret: the status, and a short excerpt of the reply with every secret it carries
     /// replaced.
     pub fn send(&self, curl: &Curl) -> Result<(), String> {
+        self.exchange(curl, HEAD_MAX).map(|_| ())
+    }
+
+    /// [`Request::send`], returning the reply's body, which is refused past 1 MiB.
+    pub fn fetch(&self, curl: &Curl) -> Result<Vec<u8>, String> {
+        match self.exchange(curl, FETCH_MAX)? {
+            (_, true) => Err(format!(
+                "{}'s reply is over {FETCH_MAX} bytes",
+                self.service
+            )),
+            (body, false) => Ok(body),
+        }
+    }
+
+    /// Send it, keeping the first `keep` bytes of the reply. When it arrived, that's the body,
+    /// and whether the reply went on past it.
+    fn exchange(&self, curl: &Curl, keep: usize) -> Result<(Vec<u8>, bool), String> {
         let service = &self.service;
         let config = self.config()?;
         let secs = curl.timeout.as_secs().max(1).to_string();
-        // The same for every request but the timeout: nothing a channel hands over goes here.
+        // The same for every request but the timeout: nothing a caller hands over goes here.
         // -q first: a ~/.curlrc could otherwise turn on tracing that writes the URL to a file.
         let args = ["-q", "-sS", "--max-time", &secs, "-w", WRITE_OUT, "-K", "-"];
         // A second more than curl's own limit, so curl's timeout is the one that's reported.
@@ -273,7 +303,7 @@ impl Request {
             &args,
             config.as_bytes(),
             curl.timeout + Duration::from_secs(1),
-            read_reply,
+            move |out| read_reply(out, keep),
         );
         let (status, reply) = match finished {
             Ok((status, Ok(reply))) => (status, reply),
@@ -295,7 +325,7 @@ impl Request {
             && code.len() == 3
             && self.accept.contains(&n)
         {
-            return Ok(());
+            return Ok((body.to_vec(), cut));
         }
         Err(match (code.as_str(), status.code()) {
             ("000" | "", Some(28)) => format!("nothing from {service} within {secs} s"),
@@ -329,8 +359,8 @@ struct Reply {
 /// The most of the end of curl's output kept: the newline and the status, with room to spare.
 const TAIL_MAX: usize = 16;
 
-/// The first [`HEAD_MAX`] bytes and the last [`TAIL_MAX`], however much there is.
-fn read_reply(mut out: ChildStdout) -> io::Result<Reply> {
+/// The first `keep` bytes and the last [`TAIL_MAX`], however much there is.
+fn read_reply(mut out: ChildStdout, keep: usize) -> io::Result<Reply> {
     let mut head = Vec::new();
     let mut tail = Vec::new();
     let mut total = 0;
@@ -343,7 +373,7 @@ fn read_reply(mut out: ChildStdout) -> io::Result<Reply> {
             Err(e) => return Err(e),
         };
         let chunk = &buf[..n];
-        let room = HEAD_MAX.saturating_sub(head.len());
+        let room = keep.saturating_sub(head.len());
         head.extend_from_slice(&chunk[..room.min(n)]);
         tail.extend_from_slice(chunk);
         if tail.len() > TAIL_MAX {
