@@ -91,6 +91,11 @@ impl Stub {
     pub fn called(&self) -> bool {
         self.dir.path().join("args").exists()
     }
+
+    /// Forget it was called, so [`Stub::called`] says whether it's called again.
+    pub fn forget_calls(&self) {
+        let _ = fs::remove_file(self.dir.path().join("args"));
+    }
 }
 
 /// curl's config quoting, undone: the test's own reading of it, not the code's.

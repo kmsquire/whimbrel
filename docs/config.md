@@ -27,7 +27,8 @@ wrong place. Where this page says that a path must be absolute, whimbrel refuses
 - [Top level](#top-level)
 - [Secret patterns](#secret-patterns)
 - [Checks](#checks): [`disk`](#disk), [`file`](#file), [`secrets`](#secrets),
-  [`journald-drops`](#journald-drops), [`command`](#command), [`result-file`](#result-file)
+  [`journald-drops`](#journald-drops), [`command`](#command), [`result-file`](#result-file),
+  [`updates`](#updates)
 - [Result rows](#result-rows)
 - [Channels](#channels): [`slack`](#slack), [`bluebubbles`](#bluebubbles), [`print`](#print)
 - [The alerting check](#the-alerting-check)
@@ -41,7 +42,7 @@ wrong place. Where this page says that a path must be absolute, whimbrel refuses
 | `host` | string | required | The name that alerts use for this machine, for example "the web server" or "your Mac". whimbrel uses the name mid-sentence and capitalizes it at the start of a sentence. |
 | `state_dir` | absolute path | required | The directory where whimbrel keeps what it told each channel, its lock, and each check's own state. If the directory is missing, whimbrel creates it with mode 700. whimbrel refuses a directory that another account owns or can write. |
 | `log_file` | absolute path | stdout | The file to which whimbrel appends each run's one log line. If the file is missing, whimbrel creates it with mode 600. |
-| `curl` | path | `curl` from `PATH` | The `curl` program that the `slack` and `bluebubbles` channels use to send. |
+| `curl` | path | `curl` from `PATH` | The `curl` program that the `slack` and `bluebubbles` channels use to send, and that the `updates` check uses to ask GitHub and Homebrew. |
 | `[secret_patterns]` | table | built-ins on | What a secret looks like on this host. See [Secret patterns](#secret-patterns). |
 | `[[check]]` | array of tables | none | The checks, in the order in which whimbrel runs them and alerts list them. |
 | `[[channel]]` | array of tables | none | Where alerts go. With no channels, `run` checks and logs but sends no alerts. |
@@ -694,6 +695,100 @@ run.
 
 - **Default `about`:** "the result file"
 - **News:** The same as for [result rows](#news).
+
+### `updates`
+
+The `updates` check compares a program's installed version with the latest one from a source,
+and warns when the installed one is behind. Configure one check for each program.
+
+```toml
+[[check]]
+kind = "updates"
+key = "updates-jq"
+about = "jq's version"
+installed = ["/usr/bin/jq", "--version"]
+version = 'jq-(\d+(?:\.\d+)+)'
+github = "jqlang/jq"
+```
+
+An apt package needs only its name, because apt also knows which version is installed:
+
+```toml
+[[check]]
+kind = "updates"
+key = "updates-openssl"
+about = "OpenSSL's version"
+apt = "openssl"
+```
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `github` | string | none | `owner/name` of a GitHub repository. The latest version is the tag of its latest release, which is never a prerelease or a draft. |
+| `brew` | string | none | The name of a Homebrew formula. The latest version is the formula's stable version from the `formulae.brew.sh` API, so the check works without `brew`, which refuses to run as root. |
+| `apt` | string | none | The name of an apt package. See [apt](#apt). |
+| `installed` | array of strings | required with `github` or `brew` | The command that prints the installed version: the program's absolute path, then its arguments. whimbrel reads its standard output only. |
+| `version` | string | required with `github` or `brew` | A regular expression that finds the version in the command's output. The version starts where the first group starts, or where the whole match does if there's no group. A prerelease tag right after the version's numbers counts, even if the group doesn't take it. |
+| `apt_cache` | absolute path | `/usr/bin/apt-cache` | With `apt` only: the `apt-cache` program. whimbrel vets it at every run, as it vets `installed`. |
+| `timeout_secs` | integer | `60` | The maximum time, in seconds, for the command, for `apt-cache`, and for each request. |
+
+Set exactly one of `github`, `brew` and `apt`. Alerts name the program by the repository's name,
+the formula or the package.
+
+whimbrel often runs as root, so it runs the `installed` program only if no other account could
+have changed it, which it checks at every run, as for a [`command`](#command) check's program. A
+program that fails that check makes this check `WARN`. For example, a Homebrew program that
+belongs to a user fails it when whimbrel runs as root. The program runs the way a `command`
+check's does, with `/` as its directory and only `PATH`, `HOME`, `USER` and `LOGNAME` in its
+environment.
+
+#### GitHub and Homebrew
+
+The check reads a version as its first run of numbers separated by dots, and a prerelease tag,
+such as `-rc1` or `-beta`, right after them. For example, `v1.2.3` reads as `1.2.3`, and
+`2.0.0-rc1` as a prerelease of `2.0.0`. Versions are compared number by number, so `1.10` is newer
+than `1.9`, and `1.2` is the same as `1.2.0`. A prerelease is behind its release. A host that's
+ahead of the source, with a beta or because the source lags, is `OK`.
+
+A tag whose version isn't its first run of dotted numbers reads wrongly: `curl-8_11_1` reads as
+`8`, and `k8s-v1.29.0` also reads as `8`, which leaves the check `WARN` that it's behind. When the latest version has fewer numbers than the installed one and those it has are the
+same, as `8` and `8.10.0` are, the check can't tell which is newer and is `WARN`, rather than
+`OK`.
+
+The check asks the source about once a day, whatever the watch's interval: again 23 hours after
+the last request, so a daily run that starts a little early still asks. It keeps the answer in its
+own directory under `state_dir`, and between requests it reports from the answer that it kept. A
+failed request is also tried again only after that time, so a source that's down or that limits
+requests isn't asked at every run. If the last request's time is later than the clock says it is
+now, the check asks again. The check runs the `installed` command at every run.
+
+The check is `WARN` in the following cases:
+
+- The installed version is behind the latest one. The alert names both versions.
+- The check can't read the installed version: the command fails, or `version` doesn't match.
+- The `installed` program isn't safe to run.
+- The check can't tell whether the installed version is behind.
+- The source has never answered, for example because the first request failed. The check asks
+  again a day later.
+- The source's last answer is more than two days old, or dated after the clock's time. The
+  alert gives the version that the answer named. Until then, the check reports from that answer.
+- The check can't keep the answer in its directory. It then asks the source at every run.
+
+When the source hasn't answered or its answer is stale, the alert's full form says why the last
+request failed. It also says why the `installed` command failed.
+
+#### apt
+
+The check reads the installed version and the candidate from one run of
+`apt-cache policy <package>`, at every run, and compares them whole. It runs `apt-cache` in the
+`C` locale, so the field names aren't translated, and reads only the section for the package
+itself, in case `apt-cache` matches a name that it doesn't know as a pattern. It's `WARN` when they differ,
+so a new revision of the same upstream version, which is how most security fixes arrive, counts.
+The candidate is only as recent as the host's last `apt update`, and the check doesn't run
+`apt update` itself. The check is also `WARN` when the package isn't installed, when it has no
+candidate, and when `apt-cache` fails.
+
+- **Default `about`:** "the program's version"
+- **News:** A new latest version while the installed one is still behind.
 
 ## Result rows
 

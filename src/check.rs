@@ -282,6 +282,11 @@ impl CheckDir {
         }
     }
 
+    /// Where it is, for a sentence that points at it.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Make the directory, owner-only, if it's missing. In a dry run, nothing.
     pub fn make(&self) -> io::Result<()> {
         if self.mode == Mode::DryRun {
