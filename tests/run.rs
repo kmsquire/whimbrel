@@ -681,3 +681,21 @@ fn the_report_is_rendered_while_the_run_still_holds_the_lock() {
     );
     assert!(dir.lock().unwrap().is_some(), "the lock outlived the run");
 }
+
+#[test]
+fn a_secret_in_what_a_check_is_about_is_redacted_in_the_ledger() {
+    let h = Host::new();
+    h.at(85);
+    let token = common::token();
+    h.config(&format!(
+        "[[check]]\nkind = \"disk\"\nkey = \"other\"\nabout = \"{token}\"\npath = \"/\"\ndf = {:?}\n",
+        h.path("df")
+    ));
+    h.run(Mode::Run);
+    let mut kept = String::new();
+    for entry in fs::read_dir(h.state()).unwrap() {
+        kept += &fs::read_to_string(entry.unwrap().path()).unwrap_or_default();
+    }
+    assert!(kept.contains("[redacted]"), "{kept}");
+    assert!(!kept.contains(&token), "{kept}");
+}

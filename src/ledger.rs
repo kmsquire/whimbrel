@@ -163,13 +163,15 @@ pub fn deliver(
         }
     }
     state.channels.retain(|name, _| names.contains(name));
-    // A fingerprint is kept in the ledger, and a check may build it from words it found on the
-    // host, a row's name say, so it's redacted like everything else that's kept.
+    // A fingerprint and an about are kept in the ledger. A check may build its fingerprint from
+    // words it found on the host, a row's name say, and an about is the config's text, so
+    // they're redacted like everything else that's kept.
     let results: Vec<CheckResult> = results
         .iter()
         .map(|r| {
             let mut r = r.clone();
             r.finding.fingerprint = r.finding.fingerprint.map(|f| frame.redacted(f));
+            r.about = frame.redacted(r.about);
             r
         })
         .collect();
