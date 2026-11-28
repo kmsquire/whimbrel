@@ -68,14 +68,16 @@ patterns = ['myco_[0-9a-f]{40}']
 
 whimbrel uses the patterns in two ways:
 
-- **Redaction.** Before a channel or a file receives any text, whimbrel replaces every match in
-  an alert, in the reason for a failed send, and in the ledger with `[redacted]`, regardless of
-  which check wrote the text. Redaction matters most for `command` and `result-file`, because
-  their rows contain text from outside whimbrel.
+- **Redaction.** Before any text reaches a channel, the ledger, the log, stderr or a dry run's
+  printout, whimbrel replaces every match in it with `[redacted]`, regardless of which check wrote
+  the text. The ledger keeps check keys and channel names as written, because it looks problems up
+  by them. A config that doesn't load has no patterns, so the error that says why is redacted with
+  the built-in patterns, even if that config turns them off. Redaction matters most for `command`
+  and `result-file`, because their rows contain text from outside whimbrel.
 - **The [`secrets`](#secrets) check.** The check counts the lines that contain a match.
 
 If you turn off the built-in patterns and set no `patterns` of your own, whimbrel redacts nothing
-and refuses a `secrets` check.
+once the config is loaded, and refuses a `secrets` check.
 
 ### Built-in patterns
 

@@ -683,6 +683,21 @@ fn the_report_is_rendered_while_the_run_still_holds_the_lock() {
 }
 
 #[test]
+fn a_secret_in_why_a_run_couldnt_start_is_redacted_on_stderr_and_in_the_log() {
+    let h = Host::new();
+    let token = common::token();
+    h.config(&format!("[[check]]\nkind = \"{token}\"\n"));
+    let out = h.whimbrel("run");
+    assert_eq!(out.status.code(), Some(2));
+    let why = "check 2 ([redacted]): there's no check kind \"[redacted]\"";
+    assert_eq!(stderr(&out), format!("whimbrel: {why}\n"));
+    assert_eq!(
+        h.last_log_line(),
+        format!("alert failed: couldn't start: {why}")
+    );
+}
+
+#[test]
 fn a_secret_in_what_a_check_is_about_is_redacted_in_the_ledger() {
     let h = Host::new();
     h.at(85);
@@ -698,4 +713,46 @@ fn a_secret_in_what_a_check_is_about_is_redacted_in_the_ledger() {
     }
     assert!(kept.contains("[redacted]"), "{kept}");
     assert!(!kept.contains(&token), "{kept}");
+}
+
+#[test]
+fn a_secret_in_a_config_that_didnt_load_is_redacted_on_stderr_by_the_builtins() {
+    let h = Host::new();
+    let token = common::token();
+    let cfg = fs::read_to_string(h.path("config.toml")).unwrap();
+    // Turning the built-ins off doesn't count: the config that says so didn't load.
+    fs::write(
+        h.path("config.toml"),
+        format!("{token} = 1\n{cfg}[secret_patterns]\nbuiltins = false\n"),
+    )
+    .unwrap();
+    let out = h.whimbrel("run");
+    assert_eq!(out.status.code(), Some(2));
+    let said = stderr(&out);
+    assert!(
+        said.starts_with(&format!(
+            "whimbrel: {}: line 1: unknown field `[redacted]`",
+            h.path("config.toml").display()
+        )),
+        "{said}"
+    );
+    assert!(!said.contains(&token), "{said}");
+}
+
+#[test]
+fn a_secret_in_a_check_key_is_redacted_in_a_dry_runs_printout() {
+    let h = Host::new();
+    let token = common::token();
+    h.config(&format!(
+        "[[check]]\nkind = \"disk\"\nkey = \"{token}\"\npath = \"/\"\ndf = {:?}\n",
+        h.path("df")
+    ));
+    let out = h.whimbrel("dry-run");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stdout(&out).starts_with("OK disk=OK [redacted]=OK alerting=OK\n"),
+        "{}",
+        stdout(&out)
+    );
+    assert!(!stdout(&out).contains(&token), "{}", stdout(&out));
 }

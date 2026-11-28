@@ -9,7 +9,10 @@
 //! [`deliver`], and [`StateDir`] keeps it on disk. The run returns a [`run::Report`], and the log
 //! line and a dry run's printout are each rendered from it.
 
+use std::io::{self, Write};
 use std::process::ExitCode;
+
+use secret_patterns::SecretPatterns;
 
 mod alert;
 pub mod channels;
@@ -76,14 +79,14 @@ pub fn run(name: &str, version: &str, mut args: impl Iterator<Item = String>) ->
         Some("dry-run") => run::Mode::DryRun,
         Some("secrets") => return secrets(name, &usage, args),
         _ => {
-            eprintln!("{usage}");
+            complain(&SecretPatterns::builtins(), &usage);
             return ExitCode::from(2);
         }
     };
     let path = match (args.next().as_deref(), args.next(), args.next()) {
         (Some("--config"), Some(path), None) => std::path::PathBuf::from(path),
         _ => {
-            eprintln!("{usage}");
+            complain(&SecretPatterns::builtins(), &usage);
             return ExitCode::from(2);
         }
     };
@@ -113,12 +116,18 @@ fn load(
     match config::Config::load(path) {
         Ok(config) => {
             for warning in warnings(&config) {
-                let _ = writeln!(err, "{name}: warning: {warning}");
+                let _ = say(
+                    err,
+                    config.secret_patterns(),
+                    &format!("{name}: warning: {warning}"),
+                );
             }
             Some(config)
         }
+        // A config that didn't load has no patterns of its own, and its error can quote a line
+        // of it, so the built-ins redact it.
         Err(e) => {
-            let _ = writeln!(err, "{name}: {e}");
+            let _ = say(err, &SecretPatterns::builtins(), &format!("{name}: {e}"));
             None
         }
     }
@@ -138,20 +147,23 @@ fn secrets(name: &str, usage: &str, args: impl Iterator<Item = String>) -> ExitC
             }
             "--allow-non-terminal" if !allow_non_terminal => allow_non_terminal = true,
             _ => {
-                eprintln!("{usage}");
+                complain(&SecretPatterns::builtins(), usage);
                 return ExitCode::from(2);
             }
         }
     }
     let Some(path) = path else {
-        eprintln!("{usage}");
+        complain(&SecretPatterns::builtins(), usage);
         return ExitCode::from(2);
     };
     // SAFETY: isatty only reads the descriptor's state.
     if !allow_non_terminal && unsafe { libc::isatty(libc::STDOUT_FILENO) } != 1 {
-        eprintln!(
-            "{name}: secrets prints where secrets are, so it writes only to a terminal; \
-             to write it to a pipe or a file anyway, add --allow-non-terminal"
+        complain(
+            &SecretPatterns::builtins(),
+            &format!(
+                "{name}: secrets prints where secrets are, so it writes only to a terminal; \
+                 to write it to a pipe or a file anyway, add --allow-non-terminal"
+            ),
         );
         return ExitCode::from(2);
     }
@@ -167,14 +179,28 @@ fn secrets(name: &str, usage: &str, args: impl Iterator<Item = String>) -> ExitC
     match checks::secrets::show(&config, &mut out) {
         Ok(()) => ExitCode::SUCCESS,
         Err(checks::secrets::ShowError::Config(e)) => {
-            eprintln!("{name}: {e}");
+            complain(config.secret_patterns(), &format!("{name}: {e}"));
             ExitCode::from(2)
         }
         Err(checks::secrets::ShowError::Output(e)) => {
-            eprintln!("{name}: couldn't write the output: {e}");
+            complain(
+                config.secret_patterns(),
+                &format!("{name}: couldn't write the output: {e}"),
+            );
             ExitCode::from(1)
         }
     }
+}
+
+/// Write `line` to `out` with every match of `gate` replaced: every line whimbrel writes to
+/// stderr or the log goes through here, so none of them skips redaction.
+pub(crate) fn say(out: &mut dyn Write, gate: &SecretPatterns, line: &str) -> io::Result<()> {
+    writeln!(out, "{}", gate.redact(line))
+}
+
+/// `line` to stderr, through [`say`]. Nothing else writes to stderr.
+pub(crate) fn complain(gate: &SecretPatterns, line: &str) {
+    let _ = say(&mut io::stderr(), gate, line);
 }
 
 #[cfg(test)]
@@ -224,6 +250,138 @@ mod tests {
         let src = include_str!("lib.rs");
         let code = &src[..src.find("#[cfg(test)]").unwrap()];
         assert_eq!(code.matches("Config::load(").count(), 1);
+    }
+
+    /// Each `.rs` file under `dir`, with its code up to its `mod tests`, comment lines left out.
+    fn code_in(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                code_in(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let src = std::fs::read_to_string(&path).unwrap();
+                let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
+                let code: Vec<&str> = code
+                    .lines()
+                    .filter(|l| !l.trim_start().starts_with("//"))
+                    .collect();
+                out.push((path.display().to_string(), code.join("\n")));
+            }
+        }
+    }
+
+    /// What reaches the process's stdout or stderr, or starts a program that could inherit them,
+    /// through a `use` or not. Matched against each line in lowercase.
+    const REACHES_OUT: &[&str] = &[
+        "print!",
+        "println!",
+        "eprint",
+        "dbg!",
+        "stderr",
+        "stdout()",
+        "io::stdout",
+        "stdout_fileno",
+        ".stdout(",
+        "stdio::inherit",
+        "from_raw_fd",
+        "libc::write",
+        "/dev/",
+        ".status()",
+        ".spawn()",
+    ];
+
+    /// The only lines that may match [`REACHES_OUT`]: the file, the line, and how many times.
+    const MAY_REACH_OUT: &[(&str, &str, usize)] = &[
+        (
+            "src/lib.rs",
+            "println!(\"{}\", version_line(name, version));",
+            1,
+        ),
+        // --help.
+        ("src/lib.rs", "println!(", 1),
+        // The two `load` calls, which write through `say`.
+        ("src/lib.rs", "&mut std::io::stderr(),", 2),
+        (
+            "src/lib.rs",
+            "if !allow_non_terminal && unsafe { libc::isatty(libc::STDOUT_FILENO) } != 1 {",
+            1,
+        ),
+        // The secrets command's output, which masks every token.
+        ("src/lib.rs", "let mut out = std::io::stdout().lock();", 1),
+        // `complain`.
+        (
+            "src/lib.rs",
+            "let _ = say(&mut io::stderr(), gate, line);",
+            1,
+        ),
+        // An alert, which its frame redacted.
+        ("src/channels/print.rs", "println!(\"{}\", alert.full);", 1),
+        (
+            "src/run.rs",
+            "print!(\"{}\", gate.redact(&report.printout()));",
+            1,
+        ),
+        // The log, with no file set.
+        (
+            "src/run.rs",
+            "None => crate::say(&mut io::stdout(), gate, line),",
+            1,
+        ),
+        // Every program whimbrel runs, with its stdout read and its stderr thrown away.
+        ("src/process.rs", ".stdout(Stdio::piped())", 2),
+        ("src/process.rs", ".stderr(Stdio::null())", 2),
+        (
+            "src/process.rs",
+            "let mut child = command.spawn().map_err(|_| Unfinished::NotStarted)?;",
+            1,
+        ),
+        ("src/process.rs", ".spawn()", 1),
+    ];
+
+    #[test]
+    fn only_say_writes_to_stderr_or_the_log() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        code_in(&root.join("src"), &mut files);
+        assert!(files.len() > 20, "{files:?}");
+        let mut seen = vec![0; MAY_REACH_OUT.len()];
+        let mut stray = Vec::new();
+        for (path, code) in &files {
+            let path = path.strip_prefix(&format!("{}/", root.display())).unwrap();
+            for line in code.lines().map(str::trim) {
+                let lower = line.to_lowercase();
+                if !REACHES_OUT.iter().any(|p| lower.contains(p)) {
+                    continue;
+                }
+                match MAY_REACH_OUT
+                    .iter()
+                    .position(|&(p, l, _)| p == path && l == line)
+                {
+                    Some(i) => seen[i] += 1,
+                    None => stray.push(format!("{path}: {line}")),
+                }
+            }
+        }
+        assert_eq!(
+            stray,
+            Vec::<String>::new(),
+            "write to stderr through complain, and the log through say, which redact"
+        );
+        let counts: Vec<usize> = MAY_REACH_OUT.iter().map(|&(_, _, n)| n).collect();
+        assert_eq!(seen, counts, "{MAY_REACH_OUT:#?}");
+    }
+
+    #[test]
+    fn say_redacts_what_it_writes() {
+        let token = format!("ghp_{}", "a".repeat(36));
+        let mut out = Vec::new();
+        say(
+            &mut out,
+            &SecretPatterns::builtins(),
+            &format!("x {token} y"),
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "x [redacted] y\n");
     }
 
     #[test]

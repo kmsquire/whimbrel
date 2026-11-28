@@ -280,12 +280,16 @@ For details, see [Result rows](docs/config.md#result-rows).
 
 ## Redaction
 
-whimbrel redacts every alert, and every reason that a send failed, before a channel or the log
-receives it. whimbrel includes a few hundred built-in token patterns: every prefix-anchored rule
-from three published secret-scanning lists. You can add your own patterns or turn off any built-in
-pattern. For the list of patterns, see [Secret patterns](docs/config.md#secret-patterns). The
-list is generated from the published lists by a tool in this repository; to move it to a newer
-release of a list, see [tools/secret-patterns](tools/secret-patterns/README.md).
+whimbrel redacts what it writes about a host: every alert, every line it writes to the log or
+stderr, a dry run's printout, and the text the ledger keeps about each problem. The ledger keeps
+check keys and channel names as written, because it looks problems up by them. Redaction uses the
+config's patterns, or the built-in patterns when the config didn't load. The `secrets` command shows
+where each secret is instead, with every token masked. whimbrel includes a few hundred built-in
+token patterns: every prefix-anchored rule from three published secret-scanning lists. You can add
+your own patterns or turn off any built-in pattern. For the list of patterns, see [Secret
+patterns](docs/config.md#secret-patterns). The list is generated from the published lists by a tool
+in this repository; to move it to a newer release of a list, see
+[tools/secret-patterns](tools/secret-patterns/README.md).
 
 ## Commands
 
