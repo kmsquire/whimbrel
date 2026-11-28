@@ -51,6 +51,44 @@ pub fn version_line(name: &str, version: &str) -> String {
     format!("{name} {version} ({COMMIT})")
 }
 
+/// Write a panic's message to stderr through [`say`], redacted by the built-ins, in place of
+/// Rust's own hook, which would write it as it is. `main` sets it before [`run`], so it's set
+/// before any config is loaded, and the tests that call [`run`] keep Rust's. Each command sets
+/// it again with the config's patterns once the config is loaded.
+pub fn redact_panics(name: &str) {
+    // Compiled at the first panic, so a run doesn't pay for built-ins its config turns off. Its
+    // own copy: a panic while `SecretPatterns::builtins` compiles would wait here on that lock.
+    let builtins = std::sync::OnceLock::new();
+    panics_go_through(name, move || {
+        builtins
+            .get_or_init(SecretPatterns::builtins_afresh)
+            .clone()
+    });
+}
+
+/// Set the panic hook: each panic's message goes through [`say`], redacted by what `gate`
+/// returns, with the thread's name and, when `RUST_BACKTRACE` asks for one, a backtrace, as
+/// Rust's own hook writes them.
+fn panics_go_through(name: &str, gate: impl Fn() -> SecretPatterns + Send + Sync + 'static) {
+    let program = name.to_string();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let thread = thread.name().unwrap_or("<unnamed>");
+        let mut line = format!("{program}: thread '{thread}' {info}");
+        let backtrace = std::backtrace::Backtrace::capture();
+        if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
+            line = format!("{line}\n{backtrace}");
+        }
+        complain(&gate(), &line);
+    }));
+}
+
+/// [`panics_go_through`] the config's patterns, once it's loaded.
+fn redact_panics_with(name: &str, config: &config::Config) {
+    let patterns = config.secret_patterns().clone();
+    panics_go_through(name, move || patterns.clone());
+}
+
 /// The command line: `name` and `version` are the program's, for `--version` and usage.
 pub fn run(name: &str, version: &str, mut args: impl Iterator<Item = String>) -> ExitCode {
     let usage = format!(
@@ -98,6 +136,7 @@ pub fn run(name: &str, version: &str, mut args: impl Iterator<Item = String>) ->
     ) else {
         return ExitCode::from(2);
     };
+    redact_panics_with(name, &config);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -175,6 +214,7 @@ fn secrets(name: &str, usage: &str, args: impl Iterator<Item = String>) -> ExitC
     ) else {
         return ExitCode::from(2);
     };
+    redact_panics_with(name, &config);
     let mut out = std::io::stdout().lock();
     match checks::secrets::show(&config, &mut out) {
         Ok(()) => ExitCode::SUCCESS,
@@ -304,6 +344,12 @@ mod tests {
         (
             "src/lib.rs",
             "if !allow_non_terminal && unsafe { libc::isatty(libc::STDOUT_FILENO) } != 1 {",
+            1,
+        ),
+        // The panic hook's backtrace, which isn't a program.
+        (
+            "src/lib.rs",
+            "if backtrace.status() == std::backtrace::BacktraceStatus::Captured {",
             1,
         ),
         // The secrets command's output, which masks every token.
