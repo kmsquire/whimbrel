@@ -257,6 +257,7 @@ reference](docs/config.md).
 | `journald-drops` | Units whose log lines journald dropped in the last hour because the units log in a loop. |
 | `command` | Your own program, which prints result rows. |
 | `result-file` | Result rows that another job wrote to a file. |
+| `updates` | Whether an installed program is behind the latest version from GitHub releases, a Homebrew formula, or apt. |
 
 To watch anything else, use `command` or `result-file`. Write a script that prints one row for
 each thing that it checks, followed by a `RESULT` line that gives the worst level:

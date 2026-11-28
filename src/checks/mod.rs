@@ -8,6 +8,7 @@ pub mod file;
 pub mod journald;
 pub mod result_file;
 pub mod secrets;
+pub mod updates;
 
 use crate::check::Kind;
 
@@ -19,4 +20,5 @@ pub const KINDS: &[Kind] = &[
     journald::KIND,
     command::KIND,
     result_file::KIND,
+    updates::KIND,
 ];
