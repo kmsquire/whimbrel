@@ -610,6 +610,86 @@ fn a_log_under_a_log_dir_is_scanned_however_deep() {
 }
 
 #[test]
+fn a_log_dir_logs_rotations_are_scanned_and_count_as_the_log() {
+    let m = Machine::new();
+    let token = common::token();
+    fs::write(m.path("app/app.log"), "ordinary line\n").unwrap();
+    fs::write(m.path("app/app.log.1"), format!("{token}\n")).unwrap();
+    fs::write(m.path("app/app.log.2.gz"), gz(&format!("{token}\n"))).unwrap();
+    // Not a rotation: neither numbered nor a log.
+    fs::write(m.path("app/app.log.old"), format!("{token}\n")).unwrap();
+    fs::write(m.path("app/notes.1"), format!("{token}\n")).unwrap();
+    assert_eq!(m.run().first_what(), found(&slack("2 in app.log")));
+}
+
+#[test]
+fn a_rotation_still_counts_on_the_next_run_and_its_record_holds_no_match() {
+    let m = Machine::new();
+    let token = common::token();
+    fs::write(m.path("app/app.log.1"), format!("{token}\n")).unwrap();
+    let first = m.run();
+    assert_eq!(first.first_what(), found(&slack("1 in app.log")));
+    let second = m.run();
+    assert_eq!(second, first);
+    assert!(m.state().join("secrets/rotations.json").exists());
+    assert!(!m.everything(&second).contains(&token[..12]));
+    // A dry run reads it the same and keeps nothing new.
+    let before = files(&m.state().join("secrets"));
+    assert_eq!(m.run_as(Mode::DryRun), first);
+    assert_eq!(files(&m.state().join("secrets")), before);
+}
+
+#[test]
+fn a_token_written_at_the_same_size_and_mtime_is_found() {
+    // As a copy or a restore keeps them: the inode or the ctime still says it changed.
+    let m = Machine::new();
+    let token = common::token();
+    let rotation = m.path("app/app.log.1");
+    fs::write(&rotation, format!("{}\n", "x".repeat(token.len()))).unwrap();
+    assert_eq!(m.run().level, Level::Ok);
+    let mtime = fs::metadata(&rotation).unwrap().modified().unwrap();
+    fs::write(&rotation, format!("{token}\n")).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&rotation)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    assert_eq!(m.run().first_what(), found(&slack("1 in app.log")));
+}
+
+#[test]
+fn a_rotation_shifted_along_is_still_counted() {
+    let m = Machine::new();
+    let token = common::token();
+    fs::write(m.path("app/app.log.1"), format!("{token}\n")).unwrap();
+    fs::write(m.path("app/app.log.2"), "ordinary line\n").unwrap();
+    assert_eq!(m.run().first_what(), found(&slack("1 in app.log")));
+    // app.log.1 becomes app.log.2, and a clean app.log.1 takes its place.
+    fs::rename(m.path("app/app.log.1"), m.path("app/app.log.2")).unwrap();
+    fs::write(m.path("app/app.log.1"), "ordinary line\n").unwrap();
+    assert_eq!(m.run().first_what(), found(&slack("1 in app.log")));
+    // Then compressed on the next shift.
+    fs::remove_file(m.path("app/app.log.2")).unwrap();
+    fs::write(m.path("app/app.log.3.gz"), gz(&format!("{token}\n"))).unwrap();
+    assert_eq!(m.run().first_what(), found(&slack("1 in app.log")));
+}
+
+#[test]
+fn a_rotation_that_changed_is_read_again() {
+    let m = Machine::new();
+    let token = common::token();
+    let rotation = m.path("app/app.log.1");
+    fs::write(&rotation, format!("{token}\n")).unwrap();
+    m.run();
+    fs::write(&rotation, format!("{token}\n{token}\n")).unwrap();
+    assert_eq!(m.run().first_what(), found(&slack("2 in app.log")));
+    // Rotated away, it no longer counts.
+    fs::remove_file(&rotation).unwrap();
+    assert_eq!(m.run().level, Level::Ok);
+}
+
+#[test]
 fn a_fifo_or_a_link_is_unscanned_and_doesnt_hang_the_run() {
     let m = Machine::new();
     let fifo = m.path("app/pipe.log");
@@ -677,6 +757,21 @@ fn a_rotation_compressed_with_anything_but_gzip_is_unscanned_never_clean() {
             m.run().first_what(),
             unscanned(&format!(
                 "syslog.2.{ext} (compressed in a form it can't read)"
+            )),
+            "{ext}"
+        );
+    }
+}
+
+#[test]
+fn a_log_dir_rotation_compressed_with_anything_but_gzip_is_unscanned_never_clean() {
+    for ext in ["xz", "bz2", "zst", "lz4", "lzma", "lzo", "Z"] {
+        let m = Machine::new();
+        fs::write(m.path(&format!("app/app.log.2.{ext}")), "ordinary line\n").unwrap();
+        assert_eq!(
+            m.run().first_what(),
+            unscanned(&format!(
+                "app.log.2.{ext} (compressed in a form it can't read)"
             )),
             "{ext}"
         );

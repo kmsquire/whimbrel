@@ -14,7 +14,7 @@ use std::any::Any;
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -129,7 +129,7 @@ struct Table {
     /// Scanned if they're there. Their last part may end in `*`: `/var/log/syslog*`.
     #[serde(default)]
     optional_logs: Vec<String>,
-    /// Every `*.log` under these, however deep.
+    /// Every `*.log` under these, however deep, and its rotations.
     #[serde(default)]
     log_dirs: Vec<PathBuf>,
     #[serde(default = "max_mb")]
@@ -234,13 +234,117 @@ impl Journal {
     }
 }
 
+/// The record of the rotations under `log_dirs` the last run read, in the check's own directory.
+const ROTATIONS: &str = "rotations.json";
+
+/// What says a rotation is the same file it was: its inode, size, mtime and ctime. A copy or a
+/// restore can keep the size and mtime, but not the inode or the ctime, which nothing but the
+/// kernel sets: any write, rename onto or replacement changes one of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Stamp {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+/// What a record's rotations were read with. Any change to it rereads them all: a pattern added
+/// since may match what a rotation holds, a lower `max_mb` may leave it too big to scan, and
+/// another version of whimbrel may scan differently.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct ReadWith {
+    /// [`SecretPatterns::identity`].
+    patterns: u64,
+    max_mb: u64,
+    version: String,
+}
+
+/// A rotation as a run read it: its stamp then, and its hits.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Seen {
+    stamp: Stamp,
+    tally: Tally,
+}
+
+/// The rotations a run read, by redacted path, and what they were read with: the patterns'
+/// [`SecretPatterns::identity`] and `max_mb`.
+#[derive(Serialize, Deserialize)]
+struct Record {
+    read_with: ReadWith,
+    seen: BTreeMap<String, Seen>,
+}
+
+/// The rotations the last run read, and those this run has: a rotation is old logging, and
+/// reading every one every run is most of the scan.
+struct Rotations {
+    read_with: ReadWith,
+    last: BTreeMap<String, Seen>,
+    this: BTreeMap<String, Seen>,
+}
+
+impl Rotations {
+    /// The last run's record, if it was read with what this run reads with. One that's missing,
+    /// can't be read or was read otherwise is no record, and every rotation is read again:
+    /// nothing is lost but the time.
+    fn from_record(bytes: Option<&[u8]>, read_with: ReadWith) -> Self {
+        let last = bytes
+            .and_then(|b| serde_json::from_slice::<Record>(b).ok())
+            .filter(|r| r.read_with == read_with)
+            .map(|r| r.seen)
+            .unwrap_or_default();
+        Rotations {
+            read_with,
+            last,
+            this: BTreeMap::new(),
+        }
+    }
+
+    fn record(&self) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(&Record {
+            read_with: self.read_with.clone(),
+            seen: self.this.clone(),
+        })
+    }
+
+    /// Keep this run's record, of only the rotations still there. Unlike the journal's cursor, a
+    /// record that can't be kept loses no count, only the time to read them again next run, so it
+    /// isn't said. A dry run keeps nothing.
+    fn write(&self, state: &CheckDir) {
+        if let Ok(b) = self.record() {
+            let _ = state.write(ROTATIONS, &b);
+        }
+    }
+}
+
+/// A file's stamp, not through a link, if it's a regular file.
+fn stamp(path: &Path) -> Option<Stamp> {
+    let m = fs::symlink_metadata(path)
+        .ok()
+        .filter(fs::Metadata::is_file)?;
+    Some(Stamp {
+        dev: m.dev(),
+        ino: m.ino(),
+        len: m.len(),
+        mtime: (m.mtime(), m.mtime_nsec()),
+        ctime: (m.ctime(), m.ctime_nsec()),
+    })
+}
+
 impl Check for Secrets {
     /// FAIL naming each log with a hit and how many, never what matched; WARN for what it
     /// couldn't scan. The fingerprint is the logs with hits and what wasn't scanned, so a FAIL
     /// that comes to say more, a cursor reset say, is news. The total is a count whose rise is
     /// news too: a second leak shouldn't wait a day for the reminder.
     fn run(&self, at: &At) -> Finding {
-        let (groups, mut unread) = self.logs(None).expect("nothing to stop it");
+        let record = at.state.read(ROTATIONS).ok().flatten();
+        let mut rotations = Rotations::from_record(record.as_deref(), self.read_with());
+        let (groups, mut unread) = self
+            .logs(None, Some(&mut rotations))
+            .expect("nothing to stop it");
+        if !self.log_dirs.is_empty() {
+            rotations.write(&at.state);
+        }
         let (journal, why) = if self.journal {
             self.journal(&at.state)
         } else {
@@ -357,11 +461,17 @@ impl Secrets {
     /// Every log's hits, grouped across rotations under its redacted path, and what couldn't be
     /// scanned. `shown`, if any, is handed each line with a hit, with its log and line number,
     /// once the log has been read through: a log it couldn't finish is unscanned, and none of its
-    /// lines is shown. When `shown` says to stop, it stops there, and there's no result.
-    fn logs(&self, shown: Option<Shown>) -> Option<(BTreeMap<String, Group>, Vec<String>)> {
+    /// lines is shown. When `shown` says to stop, it stops there, and there's no result. With
+    /// `rotations`, a rotation under `log_dirs` that hasn't changed since the last run isn't read
+    /// again, and counts what it held then. Never both: a skipped rotation has no lines to show.
+    fn logs(
+        &self,
+        shown: Option<Shown>,
+        rotations: Option<&mut Rotations>,
+    ) -> Option<(BTreeMap<String, Group>, Vec<String>)> {
         let mut unread = Vec::new();
         let files = self.files(&mut unread);
-        self.logs_in(files, unread, shown)
+        self.logs_in(files, unread, shown, rotations)
     }
 
     /// [`Secrets::logs`], of `files` as they were listed, with what couldn't be listed in `unread`.
@@ -370,16 +480,48 @@ impl Secrets {
         files: Vec<PathBuf>,
         mut unread: Vec<String>,
         mut shown: Option<Shown>,
+        mut rotations: Option<&mut Rotations>,
     ) -> Option<(BTreeMap<String, Group>, Vec<String>)> {
+        debug_assert!(
+            shown.is_none() || rotations.is_none(),
+            "a skip shows nothing"
+        );
         let mut groups: BTreeMap<String, Group> = BTreeMap::new();
         for path in files {
             let mut lines: Vec<(u64, Vec<u8>)> = Vec::new();
             let keep = shown.is_some();
-            let scanned = self.scan(&path, &mut |n, line| {
-                if keep {
-                    lines.push((n, line.to_vec()));
-                }
-            });
+            let recorded = rotations
+                .as_deref_mut()
+                .filter(|_| self.is_dir_rotation(&path));
+            // Taken before the read: one written to or replaced while it's read has a new ctime or
+            // inode by then, so it's read again next run.
+            let stamped = recorded.as_ref().and_then(|_| stamp(&path));
+            let key = recorded
+                .as_ref()
+                .map(|_| self.patterns.redact(&path.to_string_lossy()));
+            let unchanged = recorded
+                .as_ref()
+                .zip(key.as_ref())
+                .and_then(|(r, key)| r.last.get(key))
+                .filter(|seen| Some(seen.stamp) == stamped);
+            let scanned = match unchanged {
+                Some(seen) => Ok(seen.tally.clone()),
+                None => self.scan(&path, &mut |n, line| {
+                    if keep {
+                        lines.push((n, line.to_vec()));
+                    }
+                }),
+            };
+            if let (Some(r), Some(key), Some(stamp), Ok(tally)) = (recorded, key, stamped, &scanned)
+            {
+                r.this.insert(
+                    key,
+                    Seen {
+                        stamp,
+                        tally: tally.clone(),
+                    },
+                );
+            }
             if scanned.is_ok()
                 && let Some(show) = shown.as_mut()
             {
@@ -458,10 +600,7 @@ impl Secrets {
         }
         let ext = path.extension().and_then(|e| e.to_str());
         // Read raw, a rotation compressed another way would match nothing and pass as clean.
-        if matches!(
-            ext,
-            Some("xz" | "bz2" | "zst" | "lz4" | "lzma" | "lzo" | "Z")
-        ) {
+        if ext.is_some_and(|e| UNREADABLE_COMPRESSION.contains(&e)) {
             return Err(format!("{name} (compressed in a form it can't read)"));
         }
         let gz = ext == Some("gz");
@@ -771,7 +910,8 @@ impl Secrets {
         Ok(found)
     }
 
-    /// Every `*.log` under `dir`, in order, not following links.
+    /// Every `*.log` under `dir`, and each one's rotations, `app.log.1` and `app.log.2.gz`, in
+    /// order, not following links.
     fn walk(&self, dir: &Path, files: &mut Vec<PathBuf>, unread: &mut Vec<String>) {
         let Ok(entries) = fs::read_dir(dir) else {
             unread.push(self.shown_name(dir));
@@ -783,10 +923,24 @@ impl Secrets {
             let path = e.path();
             if e.file_type().is_ok_and(|t| t.is_dir()) {
                 self.walk(&path, files, unread);
-            } else if path.extension().is_some_and(|x| x == "log") {
+            } else if path.extension().is_some_and(|x| x == "log") || is_log_rotation(&path) {
                 files.push(path);
             }
         }
+    }
+
+    /// What this check reads rotations with, for [`Rotations`].
+    fn read_with(&self) -> ReadWith {
+        ReadWith {
+            patterns: self.patterns.identity(),
+            max_mb: self.max_mb,
+            version: env!("CARGO_PKG_VERSION").into(),
+        }
+    }
+
+    /// A rotation of a log under `log_dirs`, whose record is kept.
+    fn is_dir_rotation(&self, path: &Path) -> bool {
+        is_log_rotation(path) && self.log_dirs.iter().any(|d| path.starts_with(d))
     }
 
     /// A file's name as a sentence may show it: plain, or described.
@@ -810,6 +964,22 @@ fn rotation_base(path: &Path) -> PathBuf {
         _ => name,
     };
     path.with_file_name(base)
+}
+
+/// Compressed forms the scan can't read, so says it couldn't, never clean.
+const UNREADABLE_COMPRESSION: &[&str] = &["xz", "bz2", "zst", "lz4", "lzma", "lzo", "Z"];
+
+/// A `*.log`'s rotation: `app.log.1`, `app.log.2.gz`, or one compressed in a form the scan can't
+/// read, `app.log.2.xz`, which is found so it can be said; never `app.log.gz` or `app.log.old`.
+fn is_log_rotation(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = match name.rsplit_once('.') {
+        Some((rest, ext)) if ext == "gz" || UNREADABLE_COMPRESSION.contains(&ext) => rest,
+        _ => &name,
+    };
+    name.rsplit_once('.').is_some_and(|(base, n)| {
+        base.ends_with(".log") && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+    })
 }
 
 /// The `secrets` command: every hit the config's `secrets` checks would count, written to `out`,
@@ -1034,7 +1204,7 @@ impl Secrets {
             }
             true
         };
-        let found = self.logs(Some(&mut each));
+        let found = self.logs(Some(&mut each), None);
         if let Some(e) = failed {
             return Err(e.into());
         }
@@ -1180,12 +1350,14 @@ mod tests {
         // Listed, then rotated away before it was opened.
         let gone = d.path().join("syslog.1");
         let (_, unread) = secrets(1)
-            .logs_in(vec![gone.clone()], Vec::new(), None)
+            .logs_in(vec![gone.clone()], Vec::new(), None, None)
             .unwrap();
         assert_eq!(unread, Vec::<String>::new());
         let mut required = secrets(1);
         required.logs = vec![gone.clone()];
-        let (_, unread) = required.logs_in(vec![gone], Vec::new(), None).unwrap();
+        let (_, unread) = required
+            .logs_in(vec![gone], Vec::new(), None, None)
+            .unwrap();
         assert_eq!(unread, vec!["syslog.1".to_string()]);
     }
 
@@ -1343,6 +1515,66 @@ mod tests {
         assert_eq!(
             masked_matches(&patterns, line.as_bytes()),
             [("your own pattern 1".to_string(), "…2345".to_string())]
+        );
+    }
+
+    #[test]
+    fn an_unchanged_rotation_isnt_read_again_and_counts_what_its_record_says() {
+        let d = tempfile::tempdir().unwrap();
+        let rotation = d.path().join("app.log.1");
+        std::fs::write(&rotation, "ordinary line\n").unwrap();
+        let mut s = secrets(200);
+        s.log_dirs = vec![d.path().to_path_buf()];
+        // A record saying this very file held a hit: read again, it would be clean.
+        let key = s.patterns.redact(&rotation.to_string_lossy());
+        let seen = Seen {
+            stamp: stamp(&rotation).unwrap(),
+            tally: Tally {
+                lines: 1,
+                by: BTreeMap::new(),
+            },
+        };
+        let record = serde_json::to_vec(&Record {
+            read_with: s.read_with(),
+            seen: BTreeMap::from([(key, seen)]),
+        })
+        .unwrap();
+        let mut r = Rotations::from_record(Some(&record), s.read_with());
+        let (groups, unread) = s
+            .logs_in(vec![rotation.clone()], Vec::new(), None, Some(&mut r))
+            .unwrap();
+        assert_eq!(unread, Vec::<String>::new());
+        assert_eq!(groups.values().map(|g| g.tally.lines).sum::<u64>(), 1);
+        // And keeps it for the next run.
+        assert_eq!(r.this.values().map(|s| s.tally.lines).sum::<u64>(), 1);
+    }
+
+    #[test]
+    fn a_rotation_is_read_again_once_the_patterns_or_max_mb_change() {
+        let d = tempfile::tempdir().unwrap();
+        let rotation = d.path().join("app.log.1");
+        std::fs::write(&rotation, "ordinary line\n").unwrap();
+        // One run over the rotation, with the last run's record: its hits, what it couldn't
+        // scan, and the record it keeps.
+        let run = |mut s: Secrets, record: &[u8]| {
+            s.log_dirs = vec![d.path().to_path_buf()];
+            let mut r = Rotations::from_record(Some(record), s.read_with());
+            let (groups, unread) = s
+                .logs_in(vec![rotation.clone()], Vec::new(), None, Some(&mut r))
+                .unwrap();
+            let lines: u64 = groups.values().map(|g| g.tally.lines).sum();
+            (lines, unread, r.record().unwrap())
+        };
+        let (lines, _, record) = run(secrets(200), b"");
+        assert_eq!(lines, 0);
+        // A pattern of the config's own that matches the unchanged rotation finds it.
+        let mut own = secrets(200);
+        own.patterns = SecretPatterns::new(true, &[], &["ordinary".to_string()]).unwrap();
+        assert_eq!(run(own, &record).0, 1);
+        // A lower max_mb leaves it too big to scan, not counted as it was.
+        assert_eq!(
+            run(secrets(0), &record).1,
+            vec!["app.log.1 (over 0 MB)".to_string()]
         );
     }
 

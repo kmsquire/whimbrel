@@ -417,6 +417,21 @@ impl SecretPatterns {
         self.builtins.is_none() && self.own.is_none()
     }
 
+    /// What tells these patterns apart from any others: each pattern, its name and its flags,
+    /// hashed, so a record of what they found can say which patterns found it.
+    // shortcut: DefaultHasher may change between Rust releases, which only makes a record look
+    // stale; use a fixed hash if a record ever has to outlive that.
+    pub fn identity(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        for g in [&self.builtins, &self.own] {
+            g.as_ref()
+                .map(|g| (g.set.patterns(), &g.names, g.unicode))
+                .hash(&mut h);
+        }
+        h.finish()
+    }
+
     fn groups(&self) -> impl Iterator<Item = &Group> {
         self.builtins.iter().chain(self.own.iter()).map(|g| &**g)
     }
