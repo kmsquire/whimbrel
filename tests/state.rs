@@ -3,6 +3,7 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
+use whimbrel::secret_patterns::SecretPatterns;
 use whimbrel::{Alert, Channel, Finding, Frame, State, StateDir, deliver};
 
 struct Down;
@@ -31,7 +32,7 @@ fn unheard() -> State {
         &mut state,
         &[problem],
         &mut [&mut Down],
-        &Frame::new("h"),
+        &Frame::new("h", SecretPatterns::builtins()),
         1_800_000_000,
     )
     .unwrap();

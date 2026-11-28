@@ -56,7 +56,8 @@ pub struct Config {
     /// sees it, whichever check wrote it, and the `secrets` check looks for them.
     #[serde(default)]
     secret_patterns: SecretPatternsTable,
-    #[serde(skip)]
+    /// Set from `secret_patterns` once it's parsed.
+    #[serde(skip, default = "no_patterns_yet")]
     secret_patterns_compiled: SecretPatterns,
     /// Each check's table, read by its kind when the checks are built.
     #[serde(default, rename = "check")]
@@ -114,6 +115,12 @@ impl fmt::Display for ConfigError {
 }
 
 impl std::error::Error for ConfigError {}
+
+/// What a config's compiled patterns are until its own are compiled, which happens before
+/// anything uses them: none, so a config that turns the built-ins off never pays to compile them.
+fn no_patterns_yet() -> SecretPatterns {
+    SecretPatterns::new(false, &[], &[]).expect("an empty set compiles")
+}
 
 /// The most a config is read.
 const CONFIG_MAX: u64 = 1024 * 1024;

@@ -74,8 +74,9 @@ fn names_a_builtin(id: &str, builtins: &[Shape], retired: &[(&str, &str)]) -> bo
 pub const REDACTED: &str = "[redacted]";
 
 /// A host's secret patterns: the built-ins in one group, a config's own in another. Empty when
-/// the built-ins are off and the config adds none.
-#[derive(Clone, Debug, Default)]
+/// the built-ins are off and the config adds none. There's no default: every text whimbrel
+/// writes out is redacted by one, so a set is only empty when a config asks for that.
+#[derive(Clone, Debug)]
 pub struct SecretPatterns {
     builtins: Option<std::sync::Arc<Group>>,
     own: Option<std::sync::Arc<Group>>,

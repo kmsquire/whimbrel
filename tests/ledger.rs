@@ -97,7 +97,7 @@ impl World {
     /// A run at `now` exactly, for the reminder's boundaries.
     fn run_now(&mut self, results: &[CheckResult]) -> Hour {
         let (c, p) = (self.chat.delivered.len(), self.phone.delivered.len());
-        let frame = Frame::new("the test host");
+        let frame = Frame::new("the test host", SecretPatterns::builtins());
         let outcomes = {
             let mut channels: [&mut dyn Channel; 2] = [&mut self.chat, &mut self.phone];
             deliver(&mut self.state, results, &mut channels, &frame, self.now).unwrap()
@@ -564,7 +564,7 @@ fn each_channel_is_told_the_difference_from_what_it_was_last_told() {
 #[test]
 fn a_channel_added_later_is_told_whats_wrong_now() {
     let mut w = World::new();
-    let frame = Frame::new("the test host");
+    let frame = Frame::new("the test host", SecretPatterns::builtins());
     let mut chat = Fake::new("chat");
     deliver(&mut w.state, &[disk(85)], &mut [&mut chat], &frame, w.now).unwrap();
     let hour = w.run(&[disk(85)]);
@@ -577,7 +577,7 @@ fn a_channel_no_longer_configured_loses_its_ledger() {
     let mut w = World::new();
     w.run(&[disk(85)]);
     let mut chat = Fake::new("chat");
-    let frame = Frame::new("the test host");
+    let frame = Frame::new("the test host", SecretPatterns::builtins());
     deliver(&mut w.state, &[disk(85)], &mut [&mut chat], &frame, w.now).unwrap();
     assert_eq!(w.state.channels().collect::<Vec<_>>(), ["chat"]);
 }
@@ -590,7 +590,7 @@ fn two_channels_with_one_name_are_refused_and_nothing_is_sent() {
         &mut state,
         &[disk(95)],
         &mut [&mut a, &mut b],
-        &Frame::new("h"),
+        &Frame::new("h", SecretPatterns::builtins()),
         0,
     );
     assert_eq!(got, Err(DuplicateChannel("chat".into())));
@@ -746,7 +746,7 @@ fn a_lost_ledger_keeps_trying_a_channel_until_it_hears() {
 fn what_a_secret_pattern_matches_is_never_kept_or_logged() {
     let mut state = State::default();
     let patterns = SecretPatterns::new(false, &[], &["sekrit".into()]).unwrap();
-    let frame = Frame::new("the test host").with_redact(patterns);
+    let frame = Frame::new("the test host", patterns);
     let mut chat = Fake::new("chat");
     chat.fail = Some("the server said sekrit");
     let leak = Finding::fail()
@@ -864,7 +864,7 @@ fn a_token_shaped_fingerprint_never_reaches_the_ledger() {
     // A check builds its fingerprint from words it found, a row's name say.
     let token = format!("xoxb-{}-{}abc", "1".repeat(12), "1".repeat(12));
     let mut state = State::default();
-    let frame = Frame::new("the test host").with_redact(SecretPatterns::builtins());
+    let frame = Frame::new("the test host", SecretPatterns::builtins());
     let mut chat = Fake::new("chat");
     let leak = Finding::warn()
         .says("A row went bad.")
