@@ -70,6 +70,13 @@ fn names_a_builtin(id: &str, builtins: &[Shape], retired: &[(&str, &str)]) -> bo
     builtins.iter().any(|s| s.id == id) || retired.iter().any(|(r, _)| *r == id)
 }
 
+/// Every built-in, in one group.
+fn compile_builtins() -> std::sync::Arc<Group> {
+    let all: Vec<&str> = BUILTINS.iter().map(|s| s.pattern).collect();
+    let names = BUILTINS.iter().map(|s| Matched::Builtin(s.id)).collect();
+    std::sync::Arc::new(Group::compile(&all, names, false).expect("the built-ins compile"))
+}
+
 /// What redaction puts in place of a match.
 pub const REDACTED: &str = "[redacted]";
 
@@ -394,13 +401,19 @@ impl SecretPatterns {
 
     /// The built-ins alone, compiled once a process.
     pub fn builtins() -> Self {
-        static BUILT: std::sync::LazyLock<std::sync::Arc<Group>> = std::sync::LazyLock::new(|| {
-            let all: Vec<&str> = BUILTINS.iter().map(|s| s.pattern).collect();
-            let names = BUILTINS.iter().map(|s| Matched::Builtin(s.id)).collect();
-            std::sync::Arc::new(Group::compile(&all, names, false).expect("the built-ins compile"))
-        });
+        static BUILT: std::sync::LazyLock<std::sync::Arc<Group>> =
+            std::sync::LazyLock::new(compile_builtins);
         SecretPatterns {
             builtins: Some(std::sync::Arc::clone(&BUILT)),
+            own: None,
+        }
+    }
+
+    /// The built-ins alone, compiled again: for the panic hook, which mustn't wait on
+    /// [`Self::builtins`]'s lock, since the panic may come from inside it.
+    pub(crate) fn builtins_afresh() -> Self {
+        SecretPatterns {
+            builtins: Some(compile_builtins()),
             own: None,
         }
     }

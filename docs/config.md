@@ -72,8 +72,9 @@ whimbrel uses the patterns in two ways:
   printout, whimbrel replaces every match in it with `[redacted]`, regardless of which check wrote
   the text. The ledger keeps check keys and channel names as written, because it looks problems up
   by them. A config that doesn't load has no patterns, so the error that says why is redacted with
-  the built-in patterns, even if that config turns them off. Redaction matters most for `command`
-  and `result-file`, because their rows contain text from outside whimbrel.
+  the built-in patterns, even if that config turns them off. So is a panic's message before the
+  config is loaded. Redaction matters most for `command` and `result-file`, because their rows
+  contain text from outside whimbrel.
 - **The [`secrets`](#secrets) check.** The check counts the lines that contain a match.
 
 If you turn off the built-in patterns and set no `patterns` of your own, whimbrel redacts nothing
