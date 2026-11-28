@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
@@ -14,6 +14,7 @@ use crate::check::Run;
 use crate::check::{CheckResult, Level, run_checks};
 use crate::config::Config;
 use crate::ledger::{Channel, Form, Outcome, State, deliver};
+use crate::secret_patterns::SecretPatterns;
 use crate::sentence::Commands;
 use crate::state::{Locked, StateDir};
 
@@ -193,26 +194,24 @@ pub(crate) fn once(
             // stays silent, and the silence is what the service watching for pings acts on.
             let heartbeat_failed = match (&config.heartbeat, &report.ended) {
                 (Some(heartbeat), Ended::Ran(ran)) if mode == Mode::Run && !ran.save_failed => {
-                    heartbeat
-                        .ping(&config.shared().curl, ran)
-                        .err()
-                        .map(|why| config.secret_patterns().redact(&why))
+                    heartbeat.ping(&config.shared().curl, ran).err()
                 }
                 _ => None,
             };
+            let gate = config.secret_patterns();
             if let Some(why) = report.complaint() {
-                eprintln!("{program}: {why}");
+                crate::complain(gate, &format!("{program}: {why}"));
             }
             if mode == Mode::DryRun {
-                print!("{}", report.printout());
+                print!("{}", gate.redact(&report.printout()));
             }
             if let Some(line) = report.log_line(heartbeat_failed.as_deref())
-                && let Err(e) = log(config.log_file.as_deref(), &line)
+                && let Err(e) = log(config.log_file.as_deref(), gate, &line)
             {
                 // A run that couldn't start has said why on stderr already.
                 if !matches!(report.ended, Ended::NotStarted(_)) {
-                    eprintln!("{program}: couldn't write the log: {e}");
-                    eprintln!("{line}");
+                    crate::complain(gate, &format!("{program}: couldn't write the log: {e}"));
+                    crate::complain(gate, &line);
                 }
             }
             report.exit()
@@ -447,19 +446,17 @@ fn summary(results: &[CheckResult]) -> String {
     s
 }
 
-fn log(file: Option<&Path>, line: &str) -> io::Result<()> {
+/// `line` appended to the log `file`, or to stdout with none, redacted by `gate`.
+fn log(file: Option<&Path>, gate: &SecretPatterns, line: &str) -> io::Result<()> {
     match file {
-        None => {
-            println!("{line}");
-            Ok(())
-        }
+        None => crate::say(&mut io::stdout(), gate, line),
         Some(path) => OpenOptions::new()
             .append(true)
             .create(true)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
             .open(path)
-            .and_then(|mut f| writeln!(f, "{line}")),
+            .and_then(|mut f| crate::say(&mut f, gate, line)),
     }
 }
 
