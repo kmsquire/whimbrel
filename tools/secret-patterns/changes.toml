@@ -6,7 +6,7 @@
 # - `replace = [from, to]` changes the rule's token, the rule less its trailing boundary group,
 #   before the selection rule judges it: for a token Rust's regex can't use as published.
 # - `pattern` is published in place of the token if the rule is taken. The rule is judged as its
-#   list publishes it, so the change doesn't decide which other rules it covers.
+#   list publishes it, but it covers later lists' rules as it ships.
 #
 # The tool fails if a change names a rule no list has, or a `from` the token doesn't hold, so a list
 # that fixes the rule itself is noticed.

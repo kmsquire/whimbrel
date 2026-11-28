@@ -13,7 +13,8 @@
 //! - every way it can match starts with the same 3 or more fixed characters;
 //! - it can't match fewer than 16 characters;
 //! - it's a shape, not one fixed string;
-//! - and no rule taken from an earlier list already matches an example made from it.
+//! - no rule taken from an earlier list, as it ships, already matches an example made from it;
+//! - and no rule taken from its own list has the same pattern.
 //!
 //! The built-ins compile as one set with Unicode classes off, each pattern as its source
 //! publishes it. A config's own patterns compile as written, with Unicode.
@@ -918,6 +919,18 @@ mod tests {
                 s.id
             );
         }
+    }
+
+    #[test]
+    fn a_pem_key_in_a_log_is_named_once() {
+        let key = format!(
+            "-----BEGIN RSA {0} KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA {0} KEY-----\n",
+            "PRIVATE"
+        );
+        assert_eq!(
+            SecretPatterns::builtins().which(key.as_bytes()),
+            [Matched::Builtin("private-key")]
+        );
     }
 
     #[test]

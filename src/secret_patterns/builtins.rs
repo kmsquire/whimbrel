@@ -1267,13 +1267,6 @@ pub const BUILTINS: &[Shape] = &[
         changed: Some("the header line alone, since a log is read a line at a time"),
     },
     Shape {
-        id: "privatekey-block",
-        source: "osv-scalibr",
-        rule: "veles/secrets/privatekey blockRe",
-        pattern: r#"(?s)-----BEGIN (?:OPENSSH|RSA|DSA|EC|ED25519|ENCRYPTED)? ?PRIVATE KEY-----.*?-----END (?:OPENSSH|RSA|DSA|EC|ED25519|ENCRYPTED)? ?PRIVATE KEY-----"#,
-        changed: None,
-    },
-    Shape {
         id: "proof-full-access-api-key",
         source: "betterleaks",
         rule: "proof-full-access-api-key",
@@ -1817,6 +1810,7 @@ pub const BUILTINS: &[Shape] = &[
 /// Ids that named a built-in in an earlier release, each with the last release that had it.
 /// `disable` accepts them, and they turn nothing off.
 pub const RETIRED: &[(&str, &str)] = &[
+    ("privatekey-block", "0.5.0"),
     ("salesforceoauth2jwt-client-id", "0.4.0"),
     ("salesforceoauth2jwt-private-key", "0.4.0"),
     ("salesforceoauth2refresh-client-id", "0.4.0"),

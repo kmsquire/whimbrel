@@ -185,7 +185,6 @@
 "postmanapikey-pmat" = { source = "osv-scalibr", rule = "veles/secrets/postmanapikey pmatRe" }
 "prefect-api-token" = { source = "gitleaks", rule = "prefect-api-token" }
 "private-key" = { source = "gitleaks", rule = "private-key" }
-"privatekey-block" = { source = "osv-scalibr", rule = "veles/secrets/privatekey blockRe" }
 "proof-full-access-api-key" = { source = "betterleaks", rule = "proof-full-access-api-key" }
 "pulumi-api-token" = { source = "gitleaks", rule = "pulumi-api-token" }
 "pypi-upload-token" = { source = "gitleaks", rule = "pypi-upload-token" }
@@ -265,6 +264,7 @@
 "zuplo-consumer-api-key-1" = { source = "betterleaks", rule = "zuplo-consumer-api-key.1" }
 
 [retired]
+"privatekey-block" = { source = "osv-scalibr", rule = "veles/secrets/privatekey blockRe", last = "0.5.0" }
 "salesforceoauth2jwt-client-id" = { source = "osv-scalibr", rule = "veles/secrets/salesforceoauth2jwt clientIDRe", last = "0.4.0" }
 "salesforceoauth2jwt-private-key" = { source = "osv-scalibr", rule = "veles/secrets/salesforceoauth2jwt privateKeyRe", last = "0.4.0" }
 "salesforceoauth2refresh-client-id" = { source = "osv-scalibr", rule = "veles/secrets/salesforceoauth2refresh clientIDRe", last = "0.4.0" }

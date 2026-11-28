@@ -291,7 +291,6 @@ match as written, including Unicode.
 | `postmanapikey-pmat` | `PMAT-[A-Za-z0-9]{26}` | osv-scalibr `veles/secrets/postmanapikey pmatRe` |
 | `prefect-api-token` | `\b(pnu_[a-zA-Z0-9]{36})` | gitleaks `prefect-api-token` |
 | `private-key` | `(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----` | gitleaks `private-key`; the header line alone, since a log is read a line at a time |
-| `privatekey-block` | `(?s)-----BEGIN (?:OPENSSH\|RSA\|DSA\|EC\|ED25519\|ENCRYPTED)? ?PRIVATE KEY-----.*?-----END (?:OPENSSH\|RSA\|DSA\|EC\|ED25519\|ENCRYPTED)? ?PRIVATE KEY-----` | osv-scalibr `veles/secrets/privatekey blockRe` |
 | `proof-full-access-api-key` | `\b(prf_(?:cli_)?[A-Za-z0-9_-]{20,80})` | betterleaks `proof-full-access-api-key` |
 | `pulumi-api-token` | `\b(pul-[a-f0-9]{40})` | gitleaks `pulumi-api-token` |
 | `pypi-upload-token` | `pypi-AgEIcHlwaS5vcmc[[A-Za-z0-9_]-]{50,1000}` | gitleaks `pypi-upload-token`; an ASCII class for \w, since the Unicode one is too big for Rust's regex |

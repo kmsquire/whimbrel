@@ -31,7 +31,7 @@ pub struct Selection {
 }
 
 pub fn select(items: Vec<Item>, changes: &Changes) -> Result<Selection, String> {
-    let mut taken: Vec<(String, Regex)> = Vec::new();
+    let mut taken: Vec<Taken> = Vec::new();
     let mut sel = Selection {
         picked: Vec::new(),
         left: Vec::new(),
@@ -65,12 +65,17 @@ pub fn select(items: Vec<Item>, changes: &Changes) -> Result<Selection, String> 
         let why = judge(&r.source, &core, &taken);
         match why {
             Ok(re) => {
-                if let Some(p) = &shipped {
-                    Regex::new(p).map_err(|e| {
+                let ships = match &shipped {
+                    Some(p) => Regex::new(p).map_err(|e| {
                         format!("changes.toml's pattern for {tag} doesn't compile: {e}")
-                    })?;
-                }
-                taken.push((tag, re));
+                    })?,
+                    None => re.clone(),
+                };
+                taken.push(Taken {
+                    by: tag,
+                    judged: re,
+                    ships,
+                });
                 sel.picked.push(Picked {
                     source: r.source,
                     rule: r.rule,
@@ -95,10 +100,18 @@ pub fn select(items: Vec<Item>, changes: &Changes) -> Result<Selection, String> 
     Ok(sel)
 }
 
-/// The token compiled, if the selection rule takes it, or why it doesn't. `taken` is every rule
-/// taken so far, each by `<list>:<rule>`; one from another list that matches an example of the
-/// token already covers it, and one of its own list with the same pattern is the same rule.
-fn judge(source: &str, core: &str, taken: &[(String, Regex)]) -> Result<Regex, String> {
+/// A rule the selection rule has taken, by `<list>:<rule>`.
+struct Taken {
+    by: String,
+    judged: Regex,
+    /// What it covers a later list's rule with: a hand change's pattern can differ from `judged`.
+    ships: Regex,
+}
+
+/// The token compiled, if the selection rule takes it, or why it doesn't. A rule in `taken` from
+/// another list that, as it ships, matches an example of the token already covers it, and one of
+/// its own list with the same pattern, judged or shipped, is the same rule.
+fn judge(source: &str, core: &str, taken: &[Taken]) -> Result<Regex, String> {
     let re = Regex::new(core).map_err(|e| match e {
         regex::Error::CompiledTooBig(_) => "too big for Rust's regex".to_string(),
         e => format!(
@@ -134,16 +147,21 @@ fn judge(source: &str, core: &str, taken: &[(String, Regex)]) -> Result<Regex, S
         return Err("no example could be made for it".into());
     }
     let own = format!("{source}:");
-    if let Some((by, _)) = taken
+    if let Some(t) = taken
         .iter()
-        .find(|(by, t)| !by.starts_with(&own) && t.is_match(&line))
+        .find(|t| !t.by.starts_with(&own) && t.ships.is_match(&line))
     {
-        return Err(format!("already covered by {by}"));
+        return Err(format!("already covered by {}", t.by));
     }
     // Its own list's rules are let through above, but one list can hold one pattern under two
     // rules, and taking both reports one secret under two names.
-    if let Some((by, _)) = taken.iter().find(|(_, t)| t.as_str() == re.as_str()) {
-        return Err(format!("the same pattern as {by}"));
+    if let Some(t) = taken.iter().find(|t| {
+        t.by.starts_with(&own)
+            && [&t.judged, &t.ships]
+                .iter()
+                .any(|p| p.as_str() == re.as_str())
+    }) {
+        return Err(format!("the same pattern as {}", t.by));
     }
     Ok(re)
 }
@@ -231,12 +249,19 @@ mod tests {
         assert!(why("abc(").starts_with("doesn't compile in Rust"));
     }
 
+    /// A rule taken as `pattern`, with no hand change.
+    fn taken(by: &str, pattern: &str) -> Taken {
+        let re = Regex::new(pattern).unwrap();
+        Taken {
+            by: by.into(),
+            judged: re.clone(),
+            ships: re,
+        }
+    }
+
     #[test]
     fn a_rule_another_list_already_covers_is_left_out_and_one_from_its_own_list_isnt() {
-        let taken = [(
-            "gitleaks:abc".to_string(),
-            Regex::new(r"abc_[a-z0-9]{16}").unwrap(),
-        )];
+        let taken = [taken("gitleaks:abc", r"abc_[a-z0-9]{16}")];
         let same = r"\b(abc_[a-z0-9]{20})";
         assert_eq!(
             judge("betterleaks", same, &taken).err().as_deref(),
@@ -248,7 +273,7 @@ mod tests {
     #[test]
     fn a_rule_the_same_as_one_its_own_list_has_taken_is_left_out() {
         let same = r"\b(abc_[a-z0-9]{20})";
-        let taken = [("osv-scalibr:a".to_string(), Regex::new(same).unwrap())];
+        let taken = [taken("osv-scalibr:a", same)];
         assert_eq!(
             judge("osv-scalibr", same, &taken).err().as_deref(),
             Some("the same pattern as osv-scalibr:a")
@@ -290,9 +315,56 @@ mod tests {
             rule("betterleaks", "header", r"-----BEGIN KEY-----[a-z]{0,3}"),
         ];
         let sel = select(items, &changes).unwrap();
-        assert_eq!(sel.picked.len(), 2);
+        assert_eq!(sel.picked.len(), 1);
         assert_eq!(sel.picked[0].pattern, "-----BEGIN KEY-----");
+        assert_eq!(sel.left[0].why, "already covered by gitleaks:key");
         assert_eq!(sel.picked[0].changed.as_deref(), Some("because"));
+    }
+
+    #[test]
+    fn a_rule_the_same_as_its_own_lists_rule_before_a_pattern_change_is_left_out() {
+        let changes = Changes {
+            change: vec![change("key", Some("-----BEGIN KEY-----"), None)],
+            own: Vec::new(),
+        };
+        let block = r"-----BEGIN KEY-----[a-z]{20}-----END";
+        let items = vec![
+            rule("gitleaks", "key", block),
+            rule("gitleaks", "copy", block),
+        ];
+        let sel = select(items, &changes).unwrap();
+        assert_eq!(sel.picked.len(), 1);
+        assert_eq!(sel.left[0].why, "the same pattern as gitleaks:key");
+    }
+
+    #[test]
+    fn a_rule_the_same_as_its_own_lists_rule_as_it_ships_is_left_out() {
+        let changes = Changes {
+            change: vec![change("key", Some("xyz_[a-z]{20}"), None)],
+            own: Vec::new(),
+        };
+        let items = vec![
+            rule("gitleaks", "key", r"abc_[a-z]{20}"),
+            rule("gitleaks", "copy", r"xyz_[a-z]{20}"),
+        ];
+        let sel = select(items, &changes).unwrap();
+        assert_eq!(sel.picked.len(), 1);
+        assert_eq!(sel.left[0].why, "the same pattern as gitleaks:key");
+    }
+
+    #[test]
+    fn another_lists_copy_of_a_changed_rules_original_pattern_is_taken() {
+        let changes = Changes {
+            change: vec![change("key", Some("xyz_[a-z]{20}"), None)],
+            own: Vec::new(),
+        };
+        let items = vec![
+            rule("gitleaks", "key", r"abc_[a-z]{20}"),
+            // Nothing that ships matches it, so it isn't covered, and it isn't its list's rule.
+            rule("betterleaks", "copy", r"abc_[a-z]{20}"),
+        ];
+        let sel = select(items, &changes).unwrap();
+        assert_eq!(sel.picked.len(), 2);
     }
 
     #[test]
