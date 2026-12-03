@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # package TARGET: put a proven release build for TARGET in dist/ as
-#   whimbrel-<version>-<target>.tar.gz   the binary, the README, the config reference and the
-#                                        licenses
+#   whimbrel-<version>-<target>.tar.gz   the binary, the README, the config reference, the
+#                                        licenses, and THIRD-PARTY-LICENSES.md, the licenses of
+#                                        the crates it's built from
 #   <that>.sha256                        its checksum
 #   whimbrel-<version>-<target>.BUILDINFO  the version, the commit, the target, the toolchain and
 #                                          the CI run; publish checks the tag against its version
@@ -20,6 +21,9 @@ for b in "${BINS[@]}"; do cp "target/$target/release/$b" "dist/$name/"; done
 mkdir -p "dist/$name/docs"
 cp README.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY.md "dist/$name/"
 cp docs/config.md "dist/$name/docs/"
+# Written from Cargo.lock at every release, never committed, so it can't drift from the lock file.
+# cargo-about fails on a license that about.toml doesn't accept, and stops the package with it.
+cargo about generate --locked --fail about.hbs > "dist/$name/THIRD-PARTY-LICENSES.md"
 tar -C dist -czf "dist/$name.tar.gz" "$name"
 rm -rf "dist/${name:?}"
 (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
