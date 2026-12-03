@@ -731,6 +731,7 @@ apt = "openssl"
 | `installed` | array of strings | required with `github` or `brew` | The command that prints the installed version: the program's absolute path, then its arguments. whimbrel reads its standard output only. |
 | `version` | string | required with `github` or `brew` | A regular expression that finds the version in the command's output. The version starts where the first group starts, or where the whole match does if there's no group. A prerelease tag right after the version's numbers counts, even if the group doesn't take it. |
 | `apt_cache` | absolute path | `/usr/bin/apt-cache` | With `apt` only: the `apt-cache` program. whimbrel vets it at every run, as it vets `installed`. |
+| `fix` | string | the source's | The command that updates the program on this host, which the alert gives when the installed version is behind. See [What the alert says to run](#what-the-alert-says-to-run). |
 | `timeout_secs` | integer | `60` | The maximum time, in seconds, for the command, for `apt-cache`, and for each request. |
 
 Set exactly one of `github`, `brew` and `apt`. Alerts name the program by the repository's name,
@@ -765,7 +766,8 @@ now, the check asks again. The check runs the `installed` command at every run.
 
 The check is `WARN` in the following cases:
 
-- The installed version is behind the latest one. The alert names both versions.
+- The installed version is behind the latest one. The alert names both versions, and says what
+  to run to update it.
 - The check can't read the installed version: the command fails, or `version` doesn't match.
 - The `installed` program isn't safe to run.
 - The check can't tell whether the installed version is behind.
@@ -788,6 +790,35 @@ so a new revision of the same upstream version, which is how most security fixes
 The candidate is only as recent as the host's last `apt update`, and the check doesn't run
 `apt update` itself. The check is also `WARN` when the package isn't installed, when it has no
 candidate, and when `apt-cache` fails.
+
+#### What the alert says to run
+
+When the installed version is behind, the alert's second sentence says how to update it:
+
+- `fix`, if it's set, as `To fix: ` and the command.
+- Otherwise, by source:
+  - `github`: `See ` and the release's page, `https://github.com/<owner>/<name>/releases/latest`.
+    whimbrel can't know how a program from GitHub was installed, so it can't name a command.
+  - `brew`: `To fix: brew upgrade <formula>`.
+  - `apt`: `To fix: apt-get install --only-upgrade <package>`.
+
+Every other alert from this check says what to run to look into it, and `fix` doesn't change it.
+
+The alert shows `fix` in backticks, and someone may paste it into a shell. So whimbrel refuses a
+`fix` that's empty, longer than 200 bytes, or has a backtick, a control character or a format
+character in it. Write the command as the person who reads the alert runs it, with `sudo` if
+it needs root:
+
+```toml
+[[check]]
+kind = "updates"
+key = "updates-jq"
+about = "jq's version"
+installed = ["/usr/local/bin/jq", "--version"]
+version = 'jq-(\d+(?:\.\d+)+)'
+github = "jqlang/jq"
+fix = "sudo /usr/local/sbin/install-jq"
+```
 
 - **Default `about`:** "the program's version"
 - **News:** A new latest version while the installed one is still behind.
@@ -1010,8 +1041,8 @@ Every `WARN` or `FAIL` that whimbrel sends follows one rule, and whimbrel holds 
 order:
 
 1. One plain sentence that says what's wrong.
-2. One sentence that starts with `See ` or `To fix: ` and has the command in backticks, so that
-   copying the command can't include the period.
+2. One sentence that starts with `See ` or `To fix: ` and has the command, or a page to read, in
+   backticks, so that copying it can't include the period.
 
 In addition, both sentences follow these rules:
 
