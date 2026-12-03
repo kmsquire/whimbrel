@@ -25,12 +25,9 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
-use std::sync::LazyLock;
-
-use regex::Regex;
 
 use crate::check::{Finding, Level};
-use crate::sentence::{LEADS, Next, and_list, breaks, one_sentence, outside_code};
+use crate::sentence::{LEADS, Next, UNSAFE, and_list, breaks, one_sentence, outside_code};
 
 /// The longest row shown as written, WHAT and NEXT together.
 const MAX_SHOWN: usize = 500;
@@ -114,14 +111,6 @@ pub(crate) struct Row<'a> {
     pub what: &'a str,
     pub next: &'a str,
 }
-
-/// Characters a row's words mustn't hold, since a channel or a terminal would act on them or
-/// hide them: control characters (C0, DEL and C1, U+0085 among them), line and paragraph
-/// separators, and every format character, which takes in the bidi marks and overrides, the
-/// zero-width ones, the soft hyphen, the byte-order mark and the tag characters.
-pub(crate) static UNSAFE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\x{E0000}-\x{E007F}]").expect("a valid pattern")
-});
 
 impl Row<'_> {
     /// Whether its words may be shown as written: the sentence rule, and no more than a channel

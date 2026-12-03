@@ -31,8 +31,7 @@ use crate::check::{At, Check, Finding, Kind, Shared, sentence_case};
 use crate::config::from_table;
 use crate::process::{self, Unfinished};
 use crate::request::{Curl, Part, Request};
-use crate::rows::UNSAFE;
-use crate::sentence::{Next, quoted};
+use crate::sentence::{Next, UNSAFE, quoted};
 
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
