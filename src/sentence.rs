@@ -4,6 +4,10 @@
 //! A check gives the first as text and the second as a [`Next`], together a [`Problem`], and the
 //! core puts them together, so the second is never parsed back out of the first.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 /// The core's own commands on this host's config, `<program> <command> --config <path>`, which a
 /// sentence may point at and a check doesn't know.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +98,14 @@ pub fn and_list(things: &[String]) -> String {
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
+
+/// Characters the words an alert shows mustn't hold, since a channel or a terminal would act on them or
+/// hide them: control characters (C0, DEL and C1, U+0085 among them), line and paragraph
+/// separators, and every format character, which takes in the bidi marks and overrides, the
+/// zero-width ones, the soft hyphen, the byte-order mark and the tag characters.
+pub(crate) static UNSAFE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\x{E0000}-\x{E007F}]").expect("a valid pattern")
+});
 
 /// A name from the host, a file's, a folder's or a unit's, as it may appear in a sentence:
 /// as it is if it's plain, and otherwise "a `noun` with an unusual name".
