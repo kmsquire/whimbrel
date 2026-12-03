@@ -31,7 +31,8 @@ use crate::check::{At, Check, Finding, Kind, Shared, sentence_case};
 use crate::config::from_table;
 use crate::process::{self, Unfinished};
 use crate::request::{Curl, Part, Request};
-use crate::sentence::quoted;
+use crate::rows::UNSAFE;
+use crate::sentence::{Next, quoted};
 
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
@@ -51,6 +52,9 @@ const OUTPUT_MAX: u64 = 64 * 1024;
 
 /// The longest version shown, so a source's odd answer can't make an alert too long to send.
 const VERSION_MAX: usize = 64;
+
+/// The longest `fix`: a command, not a script, and kept well inside what a channel takes.
+const FIX_MAX: usize = 200;
 
 /// `updates`, keyed `updates` and recovering as "the program's version" unless its table says
 /// otherwise.
@@ -82,6 +86,25 @@ fn plain(name: &str, extra: &[u8]) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b) || extra.contains(&b))
 }
 
+/// The host's own command that updates the program, for the behind alert's "To fix:". It goes in
+/// backticks in an alert someone may paste, so it can't close them or hide anything.
+fn behind_fix(given: Option<String>) -> Result<Option<Next>, String> {
+    match given {
+        Some(c)
+            if c.trim().is_empty()
+                || c.len() > FIX_MAX
+                || c.contains('`')
+                || UNSAFE.is_match(&c) =>
+        {
+            Err(format!(
+                "fix must be a command of at most {FIX_MAX} bytes, with no backtick, control or \
+                 format character"
+            ))
+        }
+        c => Ok(c.map(Next::ToFix)),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReleaseTable {
@@ -89,6 +112,7 @@ struct ReleaseTable {
     version: String,
     github: Option<String>,
     brew: Option<String>,
+    fix: Option<String>,
     #[serde(default = "timeout_secs")]
     timeout_secs: u64,
 }
@@ -115,12 +139,14 @@ fn build_release(table: toml::Table, shared: &Shared) -> Result<Box<dyn Check>, 
     }
     let version = Regex::new(&t.version).map_err(|_| "version isn't a pattern whimbrel can use")?;
     let timeout = process::timeout_secs("timeout_secs", t.timeout_secs)?;
+    let behind = behind_fix(t.fix)?.unwrap_or_else(|| source.update());
     let mut curl = shared.curl.clone();
     curl.timeout = timeout;
     Ok(Box::new(Release {
         installed: t.installed,
         version,
         source,
+        behind,
         curl,
         timeout,
     }))
@@ -159,6 +185,18 @@ impl Source {
         }
     }
 
+    /// What to run when the program is behind. whimbrel can't know how a program from GitHub was
+    /// installed, so that's the release's page, for a person to read: in backticks, so a channel
+    /// doesn't make a link of it, and harmless if pasted.
+    fn update(&self) -> Next {
+        match self {
+            Source::GitHub { repo, .. } => {
+                Next::See(format!("https://github.com/{repo}/releases/latest"))
+            }
+            Source::Homebrew(formula) => Next::ToFix(format!("brew upgrade {formula}")),
+        }
+    }
+
     /// The version in its reply: a GitHub release's tag, which is never a prerelease or a draft,
     /// or a formula's stable version.
     fn version<'a>(&self, reply: &'a serde_json::Value) -> Option<&'a str> {
@@ -174,6 +212,8 @@ pub struct Release {
     installed: Vec<String>,
     version: Regex,
     source: Source,
+    /// The behind alert's second sentence: the host's `fix`, or the source's update.
+    behind: Next,
     curl: Curl,
     timeout: Duration,
 }
@@ -313,7 +353,7 @@ impl Release {
                 Verdict::Behind => {
                     f = f
                         .says(format!("{host} has {name} {i}, and {l} is out."))
-                        .see(&see)
+                        .next(self.behind.clone())
                         .fingerprint(l.clone());
                 }
                 Verdict::Incomparable => {
@@ -513,6 +553,7 @@ struct AptTable {
     apt: String,
     #[serde(default = "apt_cache")]
     apt_cache: PathBuf,
+    fix: Option<String>,
     #[serde(default = "timeout_secs")]
     timeout_secs: u64,
 }
@@ -529,7 +570,10 @@ fn build_apt(table: toml::Table) -> Result<Box<dyn Check>, String> {
     if !t.apt_cache.is_absolute() {
         return Err("apt_cache must be an absolute path".into());
     }
+    let behind = behind_fix(t.fix)?
+        .unwrap_or_else(|| Next::ToFix(format!("apt-get install --only-upgrade {}", t.apt)));
     Ok(Box::new(Apt {
+        behind,
         package: t.apt,
         apt_cache: t.apt_cache,
         timeout: process::timeout_secs("timeout_secs", t.timeout_secs)?,
@@ -542,6 +586,8 @@ fn build_apt(table: toml::Table) -> Result<Box<dyn Check>, String> {
 /// apt's candidate is already its own pick of the newest it may install.
 pub struct Apt {
     package: String,
+    /// The behind alert's second sentence: the host's `fix`, or apt's upgrade of the package.
+    behind: Next,
     apt_cache: PathBuf,
     timeout: Duration,
 }
@@ -615,7 +661,7 @@ impl Check for Apt {
                     .says(format!(
                         "{host} has {package} {installed}, and apt has {candidate}."
                     ))
-                    .to_fix(format!("apt-get install --only-upgrade {package}"))
+                    .next(self.behind.clone())
                     .fingerprint(candidate);
             }
             _ => {}

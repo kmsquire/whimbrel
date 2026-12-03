@@ -40,7 +40,7 @@ impl Default for Commands {
 /// What to run about a problem, the second sentence.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next {
-    /// A command that shows more: "See `df -h /`."
+    /// A command that shows more, or a page to read: "See `df -h /`."
     See(String),
     /// A command that fixes it: "To fix: `systemctl restart x`."
     ToFix(String),

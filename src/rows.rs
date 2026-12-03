@@ -119,7 +119,7 @@ pub(crate) struct Row<'a> {
 /// hide them: control characters (C0, DEL and C1, U+0085 among them), line and paragraph
 /// separators, and every format character, which takes in the bidi marks and overrides, the
 /// zero-width ones, the soft hyphen, the byte-order mark and the tag characters.
-static UNSAFE: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static UNSAFE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\x{E0000}-\x{E007F}]").expect("a valid pattern")
 });
 

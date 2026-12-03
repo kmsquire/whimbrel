@@ -112,6 +112,9 @@ fn at(day: u64) -> SystemTime {
 
 const SEE_GITHUB: &str = "curl -sS https://api.github.com/repos/owner/prog/releases/latest";
 
+/// Behind, a person needs the release, not the API call.
+const RELEASE_PAGE: &str = "https://github.com/owner/prog/releases/latest";
+
 #[test]
 fn the_latest_installed_is_ok_and_github_is_asked_for_the_latest_release() {
     let h = Host::new();
@@ -133,7 +136,7 @@ fn behind_is_warn_naming_both_versions_with_the_latest_as_fingerprint() {
         h.run(0),
         Finding::warn()
             .says("The test host has prog 1.2.3, and 1.10.0 is out.")
-            .see(SEE_GITHUB)
+            .see(RELEASE_PAGE)
             .fingerprint("1.10.0")
     );
 }
@@ -194,7 +197,7 @@ fn a_failed_fetch_with_a_fresh_answer_reports_from_it() {
     h.released("v1.3.0");
     let behind = Finding::warn()
         .says("The test host has prog 1.2.3, and 1.3.0 is out.")
-        .see(SEE_GITHUB)
+        .see(RELEASE_PAGE)
         .fingerprint("1.3.0");
     assert_eq!(h.run(0), behind);
     h.source_down();
@@ -265,7 +268,7 @@ fn a_homebrew_formula_gives_its_stable_version() {
         h.run_with("brew = \"prog\"", 0, Mode::Run),
         Finding::warn()
             .says("The test host has prog 1.2.3, and 1.2.4 is out.")
-            .see("curl -sS https://formulae.brew.sh/api/formula/prog.json")
+            .to_fix("brew upgrade prog")
             .fingerprint("1.2.4")
     );
     assert_eq!(
@@ -286,6 +289,9 @@ fn a_dry_run_keeps_nothing() {
     assert_eq!(fs::read_dir(h.path("state")).unwrap().count(), 0);
 }
 
+const FIX_RULE: &str =
+    "fix must be a command of at most 200 bytes, with no backtick, control or format character";
+
 #[test]
 fn a_table_must_name_one_plain_source_and_a_program() {
     for (table, why) in [
@@ -295,7 +301,7 @@ fn a_table_must_name_one_plain_source_and_a_program() {
         ),
         (
             "installed = [\"/p\"]\nversion = '.'\ngithub = \"o/n\"\napt = \"n\"",
-            "unknown field `github`, expected one of `apt`, `apt_cache`, `timeout_secs`",
+            "unknown field `github`, expected one of `apt`, `apt_cache`, `fix`, `timeout_secs`",
         ),
         (
             "installed = [\"/p\"]\nversion = '.'\ngithub = \"o/n\"\nbrew = \"n\"",
@@ -308,7 +314,7 @@ fn a_table_must_name_one_plain_source_and_a_program() {
         (
             "installed = [\"/p\"]\nversion = '.'\nbrew = \"n\"\napt_cache = \"/x\"",
             "unknown field `apt_cache`, expected one of `installed`, `version`, `github`, `brew`, \
-             `timeout_secs`",
+             `fix`, `timeout_secs`",
         ),
         (
             "installed = [\"p\"]\nversion = '.'\ngithub = \"o\"",
@@ -345,11 +351,24 @@ fn a_table_must_name_one_plain_source_and_a_program() {
         ),
         (
             "installed = [\"/p\"]\napt = \"x\"",
-            "unknown field `installed`, expected one of `apt`, `apt_cache`, `timeout_secs`",
+            "unknown field `installed`, expected one of `apt`, `apt_cache`, `fix`, `timeout_secs`",
         ),
         (
             "installed = [\"/p\"]\nversion = '('\nbrew = \"x\"",
             "version isn't a pattern whimbrel can use",
+        ),
+        ("apt = \"x\"\nfix = \"\"", FIX_RULE),
+        ("apt = \"x\"\nfix = \" \"", FIX_RULE),
+        ("apt = \"x\"\nfix = \"a `b` c\"", FIX_RULE),
+        ("apt = \"x\"\nfix = \"a\\nb\"", FIX_RULE),
+        ("apt = \"x\"\nfix = \"a\\u200Bb\"", FIX_RULE),
+        (
+            "installed = [\"/p\"]\nversion = '.'\ngithub = \"o/n\"\nfix = \"a\\u202Eb\"",
+            FIX_RULE,
+        ),
+        (
+            &*format!("apt = \"x\"\nfix = \"{}\"", "a".repeat(201)),
+            FIX_RULE,
         ),
     ] {
         let parsed: whimbrel::toml::Table = whimbrel::toml::from_str(table).unwrap();
@@ -372,7 +391,7 @@ fn an_answer_it_cant_keep_is_warn_and_still_says_its_behind() {
         h.run(0),
         Finding::warn()
             .says("The test host has prog 1.2.3, and 1.3.0 is out.")
-            .see(SEE_GITHUB)
+            .see(RELEASE_PAGE)
             .fingerprint("1.3.0")
             .says("The test host's watch couldn't keep the latest prog in its state directory.")
             .see(format!(
@@ -558,7 +577,7 @@ fn an_installed_prerelease_is_behind_its_release() {
         h.run(0),
         Finding::warn()
             .says("The test host has prog 2.0.0-rc1, and 2.0.0 is out.")
-            .see(SEE_GITHUB)
+            .see(RELEASE_PAGE)
             .fingerprint("2.0.0")
     );
 }
@@ -635,7 +654,7 @@ fn the_documented_pattern_still_sees_an_installed_prerelease() {
         f,
         Finding::warn()
             .says("The test host has jq 1.7-rc1, and 1.7 is out.")
-            .see("curl -sS https://api.github.com/repos/jqlang/jq/releases/latest")
+            .see("https://github.com/jqlang/jq/releases/latest")
             .fingerprint("1.7")
     );
 }
@@ -656,4 +675,69 @@ fn an_apt_cache_others_could_change_isnt_run() {
             .says("The test host's apt-cache isn't safe to run: other accounts can write it.")
             .see(format!("ls -l {}", program.display()))
     );
+}
+
+#[test]
+fn a_hosts_own_fix_replaces_the_default_when_behind_and_only_then() {
+    let fix = "sudo /usr/local/bin/update-prog --yes";
+    let h = Host::new();
+    h.installed("prog 1.2.3\n");
+    h.released("v1.3.0");
+    let github = format!("github = \"owner/prog\"\nfix = {fix:?}");
+    assert_eq!(
+        h.run_with(&github, 0, Mode::Run),
+        Finding::warn()
+            .says("The test host has prog 1.2.3, and 1.3.0 is out.")
+            .to_fix(fix)
+            .fingerprint("1.3.0")
+    );
+    // Can't read what's installed: the diagnostic stays.
+    h.installed("nothing here\n");
+    let f = h.run_with(&github, 0, Mode::Run);
+    assert_eq!(
+        f.problems[0].next,
+        Some(whimbrel::sentence::Next::See(format!(
+            "{} {}",
+            h.path("prog").display(),
+            h.dir.path().display()
+        )))
+    );
+    h.curl.reply(r#"{"versions": {"stable": "1.2.4"}}"#);
+    h.installed("prog 1.2.3\n");
+    assert_eq!(
+        h.run_with(&format!("brew = \"prog\"\nfix = {fix:?}"), 2, Mode::Run)
+            .problems[0]
+            .next,
+        Some(whimbrel::sentence::Next::ToFix(fix.into()))
+    );
+    policy(&h, "1.2.3-1", "1.2.3-2");
+    assert_eq!(
+        h.run_with(&format!("apt = \"prog\"\nfix = {fix:?}"), 0, Mode::Run),
+        Finding::warn()
+            .says("The test host has prog 1.2.3-1, and apt has 1.2.3-2.")
+            .to_fix(fix)
+            .fingerprint("1.2.3-2")
+    );
+}
+
+#[test]
+fn a_fix_of_200_bytes_is_taken_and_any_valid_fix_keeps_the_sentence_rule() {
+    let h = Host::new();
+    policy(&h, "1.2.3-1", "1.2.3-2");
+    for fix in [
+        "a".repeat(200),
+        "x. See y - z? ! https://example.com/a. To fix: b --c".to_string(),
+    ] {
+        let f = h.run_with(&format!("apt = \"prog\"\nfix = {fix:?}"), 0, Mode::Run);
+        assert_eq!(
+            f.problems[0].next,
+            Some(whimbrel::sentence::Next::ToFix(fix.clone()))
+        );
+        let said = f.sentence(&whimbrel::sentence::Commands::default());
+        assert_eq!(
+            whimbrel::sentence::breaks("updates", &said),
+            Vec::<String>::new(),
+            "{said}"
+        );
+    }
 }
