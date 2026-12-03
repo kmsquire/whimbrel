@@ -1,0 +1,18 @@
+# Licenses of the crates in whimbrel
+
+The crates this release of whimbrel is built from, and the license text each is used under,
+written from its `Cargo.lock` by cargo-about. A few, the proc-macro crates and theirs, run only
+while it builds. The Linux builds also link musl's C library, whose notice is in `THIRD-PARTY.md`.
+{{#each licenses}}
+
+## {{name}}
+
+Used by:
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}{{#if crate.repository}}, <{{{crate.repository}}}>{{/if}}
+{{/each}}
+
+```text
+{{{text}}}
+```
+{{/each}}

@@ -339,7 +339,9 @@ library API, and they can change in any release. whimbrel isn't published to cra
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT
 license](LICENSE-MIT), at your option. The built-in secret patterns are adapted from gitleaks and
 betterleaks, under the MIT license, and from osv-scalibr, under Apache-2.0; see
-[THIRD-PARTY.md](THIRD-PARTY.md).
+[THIRD-PARTY.md](THIRD-PARTY.md), which also has the notice of musl, the C library the Linux
+builds link. Each release tarball adds `THIRD-PARTY-LICENSES.md`, the licenses of the Rust crates
+whimbrel is built from.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
 whimbrel by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without

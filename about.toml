@@ -1,0 +1,16 @@
+# cargo-about's allow-list, for THIRD-PARTY-LICENSES.md in the release tarballs (scripts/package).
+# A crate whose license expression these can't satisfy fails the package, and with it the release:
+# widen the list only after reading the new terms. In order of preference, where a crate offers a
+# choice. Unicode-3.0 is unicode-ident's, through the proc-macro crates.
+accepted = ["MIT", "Apache-2.0", "Unicode-3.0"]
+# The targets the release builds, so a dependency only some other platform pulls in isn't listed.
+targets = [
+  "aarch64-unknown-linux-musl",
+  "x86_64-unknown-linux-musl",
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+]
+# The tests' crates, none of them in the binary, so a test-only dependency can't stop a release.
+ignore-dev-dependencies = true
+# whimbrel itself: its licenses are LICENSE-MIT and LICENSE-APACHE.
+private = { ignore = true }

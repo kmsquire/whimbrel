@@ -73,6 +73,12 @@ jobs:
           grep -q '^test result: ok. 4 passed' root-tests.out
       - run: cargo build --release --locked --target ${{ matrix.target }}
       - run: scripts/prove ${{ matrix.target }}
+      # scripts/package writes the crates' licenses with it, and fails on one about.toml doesn't
+      # accept. Built from crates.io against its own lock file, so cargo checks every source
+      # against crates.io's checksums and there's no per-runner binary checksum to keep pinned.
+      # Without the cli feature it builds the library alone, installs nothing and still succeeds.
+      - name: cargo-about
+        run: cargo install cargo-about --locked --version 0.9.3 --features cli
       - run: scripts/package ${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
