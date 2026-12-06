@@ -212,3 +212,12 @@ pub fn configure(
     };
     kind.configure(table, &shared)
 }
+
+/// The write end of a pipe whose reader has already gone, as `head` goes once it has its lines:
+/// a program given it as stdout gets EPIPE at its first write. A reader that closes after one
+/// line wouldn't bite every time, since whimbrel's output fits in the pipe's buffer.
+pub fn stdout_closed() -> std::io::PipeWriter {
+    let (read, write) = std::io::pipe().unwrap();
+    drop(read);
+    write
+}

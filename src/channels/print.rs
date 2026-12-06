@@ -1,5 +1,7 @@
 //! Print, which writes each alert to stdout.
 
+use std::io::{self, Write};
+
 use serde::Deserialize;
 
 use super::Kind;
@@ -17,8 +19,7 @@ pub const KIND: Kind = Kind {
     build: |table, _| Ok(Box::new(from_table::<Print>(table)?)),
 };
 
-/// Writes the full form to stdout and always succeeds. A config can use it to try a host's checks
-/// out.
+/// Writes the full form to stdout. A config can use it to try a host's checks out.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Print {
@@ -36,7 +37,8 @@ impl Channel for Print {
     }
 
     fn send(&mut self, alert: &Alert) -> Result<(), String> {
-        println!("{}", alert.full);
-        Ok(())
+        // A failed write, a closed pipe included, is a failed send, so the next run sends it again.
+        writeln!(io::stdout(), "{}", alert.full)
+            .map_err(|e| format!("couldn't write to stdout: {e}"))
     }
 }

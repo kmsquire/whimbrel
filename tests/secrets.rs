@@ -1195,6 +1195,20 @@ fn the_secrets_command_refuses_to_write_anywhere_but_a_terminal_by_default() {
 }
 
 #[test]
+fn the_secrets_command_exits_quietly_when_stdout_is_closed() {
+    let m = Machine::new();
+    m.log("setup.log", &format!("{}\n", common::token()));
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_whimbrel"))
+        .args(["secrets", "--allow-non-terminal", "--config"])
+        .arg(m.config())
+        .stdout(common::stdout_closed())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!((out.status.code(), err.as_ref()), (Some(0), ""));
+}
+
+#[test]
 fn the_secrets_command_between_two_runs_changes_neither() {
     let m = Machine::new();
     let token = common::token();
