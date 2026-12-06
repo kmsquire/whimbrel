@@ -203,7 +203,7 @@ pub(crate) fn once(
                 crate::complain(gate, &format!("{program}: {why}"));
             }
             if mode == Mode::DryRun {
-                print!("{}", gate.redact(&report.printout()));
+                crate::print_stdout(&gate.redact(&report.printout()));
             }
             if let Some(line) = report.log_line(heartbeat_failed.as_deref())
                 && let Err(e) = log(config.log_file.as_deref(), gate, &line)
@@ -449,7 +449,7 @@ fn summary(results: &[CheckResult]) -> String {
 /// `line` appended to the log `file`, or to stdout with none, redacted by `gate`.
 fn log(file: Option<&Path>, gate: &SecretPatterns, line: &str) -> io::Result<()> {
     match file {
-        None => crate::say(&mut io::stdout(), gate, line),
+        None => crate::reader_gone_is_fine(crate::say(&mut io::stdout(), gate, line)),
         Some(path) => OpenOptions::new()
             .append(true)
             .create(true)

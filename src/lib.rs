@@ -97,11 +97,11 @@ pub fn run(name: &str, version: &str, mut args: impl Iterator<Item = String>) ->
     );
     let mode = match args.next().as_deref() {
         Some("--version" | "-V") => {
-            println!("{}", version_line(name, version));
+            print_stdout(&format!("{}\n", version_line(name, version)));
             return ExitCode::SUCCESS;
         }
         Some("--help" | "-h") => {
-            println!(
+            print_stdout(&format!(
                 "{usage}\n\n\
                  run      runs the checks and tells each channel what changed since it was last told.\n\
                  dry-run  says what each channel would be sent, and changes nothing.\n\
@@ -109,8 +109,8 @@ pub fn run(name: &str, version: &str, mut args: impl Iterator<Item = String>) ->
                  \x20        the journal entry, the pattern, and the token masked. It writes only to a\n\
                  \x20        terminal, unless --allow-non-terminal; never prints a whole token; and changes\n\
                  \x20        nothing.\n\
-                 \x20        Run it as an account that can read the logs, usually root."
-            );
+                 \x20        Run it as an account that can read the logs, usually root.\n"
+            ));
             return ExitCode::SUCCESS;
         }
         Some("run") => run::Mode::Run,
@@ -218,6 +218,10 @@ fn secrets(name: &str, usage: &str, args: impl Iterator<Item = String>) -> ExitC
     let mut out = std::io::stdout().lock();
     match checks::secrets::show(&config, &mut out) {
         Ok(()) => ExitCode::SUCCESS,
+        // A reader that stopped reading, as `head` does, wanted no more: see `reader_gone_is_fine`.
+        Err(checks::secrets::ShowError::Output(e)) if e.kind() == io::ErrorKind::BrokenPipe => {
+            ExitCode::SUCCESS
+        }
         Err(checks::secrets::ShowError::Config(e)) => {
             complain(config.secret_patterns(), &format!("{name}: {e}"));
             ExitCode::from(2)
@@ -236,6 +240,26 @@ fn secrets(name: &str, usage: &str, args: impl Iterator<Item = String>) -> ExitC
 /// stderr or the log goes through here, so none of them skips redaction.
 pub(crate) fn say(out: &mut dyn Write, gate: &SecretPatterns, line: &str) -> io::Result<()> {
     writeln!(out, "{}", gate.redact(line))
+}
+
+/// `text` to stdout, as `print!` writes it, except that a reader that has gone away isn't a
+/// failure: see [`reader_gone_is_fine`]. Any other failure panics, as `print!` does, which is
+/// also how the panic hook's tests make the binary panic.
+pub(crate) fn print_stdout(text: &str) {
+    if let Err(e) = reader_gone_is_fine(io::stdout().write_all(text.as_bytes())) {
+        panic!("failed printing to stdout: {e}");
+    }
+}
+
+/// `written`, with a reader that has gone away, as `head` goes once it has its lines, taken as
+/// success. Like `cat` or `grep`, whimbrel then prints nothing more about it, and the command
+/// goes on and exits as it would have: a closed stdout changes neither what a run does nor its
+/// status.
+pub(crate) fn reader_gone_is_fine(written: io::Result<()>) -> io::Result<()> {
+    match written {
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        written => written,
+    }
 }
 
 /// `line` to stderr, through [`say`]. Nothing else writes to stderr.
@@ -332,13 +356,12 @@ mod tests {
 
     /// The only lines that may match [`REACHES_OUT`]: the file, the line, and how many times.
     const MAY_REACH_OUT: &[(&str, &str, usize)] = &[
+        // `print_stdout`, which --version, --help and a dry run's printout write through.
         (
             "src/lib.rs",
-            "println!(\"{}\", version_line(name, version));",
+            "if let Err(e) = reader_gone_is_fine(io::stdout().write_all(text.as_bytes())) {",
             1,
         ),
-        // --help.
-        ("src/lib.rs", "println!(", 1),
         // The two `load` calls, which write through `say`.
         ("src/lib.rs", "&mut std::io::stderr(),", 2),
         (
@@ -361,16 +384,15 @@ mod tests {
             1,
         ),
         // An alert, which its frame redacted.
-        ("src/channels/print.rs", "println!(\"{}\", alert.full);", 1),
         (
-            "src/run.rs",
-            "print!(\"{}\", gate.redact(&report.printout()));",
+            "src/channels/print.rs",
+            "writeln!(io::stdout(), \"{}\", alert.full)",
             1,
         ),
         // The log, with no file set.
         (
             "src/run.rs",
-            "None => crate::say(&mut io::stdout(), gate, line),",
+            "None => crate::reader_gone_is_fine(crate::say(&mut io::stdout(), gate, line)),",
             1,
         ),
         // Every program whimbrel runs, with its stdout read and its stderr thrown away.

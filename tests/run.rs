@@ -353,6 +353,38 @@ fn the_binary_prints_a_dry_runs_printout_and_writes_no_log() {
 }
 
 #[test]
+fn a_run_and_a_dry_run_exit_quietly_when_stdout_is_closed() {
+    let h = Host::new();
+    h.at(92);
+    // No log file, so the run's log line goes to stdout too, after what print was sent.
+    let config = fs::read_to_string(h.path("config.toml")).unwrap();
+    let log_file = format!("log_file = {:?}\n", h.path("log"));
+    assert!(config.contains(&log_file), "{config}");
+    fs::write(h.path("config.toml"), config.replace(&log_file, "")).unwrap();
+    for command in ["dry-run", "run"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_whimbrel"))
+            .args([command, "--config"])
+            .arg(h.path("config.toml"))
+            .stdout(common::stdout_closed())
+            .output()
+            .unwrap();
+        assert_eq!(
+            (out.status.code(), stderr(&out).as_str()),
+            (Some(0), ""),
+            "{command}"
+        );
+    }
+    // The run didn't record print's send, so the next run sends it again.
+    let out = h.whimbrel("run");
+    assert!(
+        stdout(&out).starts_with("Needs you soon:\nThe test host's disk is 92% full.")
+            && stdout(&out).contains("; print: sent\n"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
 fn a_dry_run_after_a_run_with_nothing_new_says_so_and_takes_no_lock() {
     let h = Host::new();
     h.at(92);

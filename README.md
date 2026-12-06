@@ -313,6 +313,12 @@ The `run` command exits with one of the following statuses:
 | 1 | The run completed, but whimbrel couldn't save its state. |
 | 2 | whimbrel couldn't start, for example because it refused the config file. |
 
+When stdout is a pipe whose reader stops reading, as `head` does, every command, `run` included,
+exits without a message, with the status it would have had. The status isn't 141, which a shell
+reports for a process killed by SIGPIPE, so a pipeline under `set -o pipefail` that ends in `head`
+doesn't fail because of whimbrel. A `run` completes as usual, and a `print` channel that can't write
+counts as a failed send, so the next run sends the alert again.
+
 Each run writes one line to the log. The log is stdout unless you set `log_file`.
 
 ```text

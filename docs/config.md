@@ -986,7 +986,7 @@ the password is in the URL.
 ### `print`
 
 The `print` channel writes the full form of each alert to stdout. Use it to try out a config
-file. A dry run sends nothing through any channel: it prints what each channel would be sent, in
+file. A write that fails, to a closed pipe for example, counts as a failed send. A dry run sends nothing through any channel: it prints what each channel would be sent, in
 that channel's form.
 
 ```toml
